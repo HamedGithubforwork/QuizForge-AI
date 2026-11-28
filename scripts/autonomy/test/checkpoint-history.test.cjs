@@ -286,7 +286,7 @@ test('concurrent writers cannot exceed history archive capacity or accept stale 
   } finally { await fs.rm(root, { recursive: true, force: true }) }
 })
 
-test('pinned schema v1 and canonical v2 fixtures load with inline history and no invented archives', async () => {
+test('pinned schema v1 and legacy v2 fixtures load with inline history and no invented archives', async () => {
   const { root } = await fixture()
   try {
     const legacyBytes = await fs.readFile(path.join(__dirname, 'fixtures/optimization-state-v1-minimal.json'))
@@ -295,21 +295,22 @@ test('pinned schema v1 and canonical v2 fixtures load with inline history and no
     const v1File = path.join(root, 'schema-v1-copy.json')
     await fs.writeFile(v1File, legacyBytes)
     const migratedV1 = await loadState(v1File, root)
-    assert.equal(migratedV1.schemaVersion, 2)
+    assert.equal(migratedV1.schemaVersion, 3)
     assert.deepEqual(migratedV1.checkpoint.historyArchives, [])
     assert.equal(migratedV1.checkpoint.events.length + migratedV1.checkpoint.eventArchives.flat().length, 0)
     assert.equal(validateState(migratedV1), migratedV1)
 
-    // The v2 fixture uses the canonical v2 schema constructor; the repository
-    // has no separately preserved historical v2 snapshot to copy.
+    // The v2 fixture uses the current constructor with the legacy version
+    // marker; the repository has no separately preserved historical snapshot.
     const v2 = createInitialState()
     startPilot(v2)
     addTask(v2, makeTask('migration-v2-copy'))
+    v2.schemaVersion = 2
     delete v2.checkpoint.historyArchives
     const v2File = path.join(root, 'schema-v2-copy.json')
     await fs.writeFile(v2File, `${JSON.stringify(v2, null, 2)}\n`)
     const migratedV2 = await loadState(v2File, root)
-    assert.equal(migratedV2.schemaVersion, 2)
+    assert.equal(migratedV2.schemaVersion, 3)
     assert.deepEqual(migratedV2.checkpoint.historyArchives, [])
     assert.equal(migratedV2.tasks.length, 1)
     assert.equal(migratedV2.checkpoint.events.length, 2)
@@ -344,10 +345,11 @@ test('nonempty schema v1 history, gate state, and applicable archive refs surviv
     const expectedAudits = structuredClone(legacy.checkpoint.optimizationGate.auditHistory)
     const expectedPilots = structuredClone([...legacy.checkpoint.archivedPilotHistory.flat(), ...legacy.checkpoint.pilotHistory])
     const expectedGate = structuredClone(legacy.checkpoint.optimizationGate)
+    expectedGate.historicalFinalReports = []
     await fs.writeFile(file, `${JSON.stringify(legacy, null, 2)}\n`)
 
     const migrated = await loadState(file, root)
-    assert.equal(migrated.schemaVersion, 2)
+    assert.equal(migrated.schemaVersion, 3)
     assert.deepEqual(migrated.tasks, expectedTasks)
     assert.deepEqual([...migrated.checkpoint.eventArchives.flat(), ...migrated.checkpoint.events], expectedEvents)
     assert.deepEqual(migrated.checkpoint.optimizationGate.auditHistory, expectedAudits)
