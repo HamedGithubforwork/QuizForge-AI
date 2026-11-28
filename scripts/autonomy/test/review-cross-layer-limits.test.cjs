@@ -35,6 +35,8 @@ function pythonCompatibleJson(value) {
 }
 
 function escapeNonAsciiForJson(value) {
+  // Escaped non-ASCII is a valid JSON encoding and provides a worst-case
+  // request-size bound; the browser fetch path uses compact JSON.stringify.
   return JSON.stringify(value).replace(/[^\x00-\x7f]/gu, character => {
     const codePoint = character.codePointAt(0)
     if (codePoint <= 0xffff) {
@@ -94,7 +96,7 @@ function reviewRequestBodyLimit(requestBodyBytes, proxyLimitBytes) {
     : []
 }
 
-test('flags PR 686 limits when a supported max semantic payload has escaped JSON overhead', () => {
+test('worst-case escaped JSON encoding flags a valid payload above the original 512 KiB cap', () => {
   const cases = buildCasesAtSemanticLimit(SEMANTIC_LIMIT_BYTES)
   const semanticBytes = Buffer.byteLength(USER_PREFIX + pythonCompatibleJson(cases))
   const encodedHttpBody = escapeNonAsciiForJson({ cases })
@@ -122,4 +124,14 @@ test('accepts a corrected proxy limit that accommodates the same valid request',
     reviewRequestBodyLimit(requestBodyBytes, CORRECTED_PROXY_LIMIT_BYTES),
     [],
   )
+})
+
+test('browser JSON.stringify sends the same emoji fixture as raw UTF-8', () => {
+  const cases = buildCasesAtSemanticLimit(SEMANTIC_LIMIT_BYTES)
+  const browserBody = JSON.stringify({ cases })
+  const browserBodyBytes = Buffer.byteLength(browserBody)
+  const worstCaseEscapedBytes = Buffer.byteLength(escapeNonAsciiForJson({ cases }))
+
+  assert.ok(browserBodyBytes <= ORIGINAL_PROXY_LIMIT_BYTES)
+  assert.ok(browserBodyBytes < worstCaseEscapedBytes)
 })
