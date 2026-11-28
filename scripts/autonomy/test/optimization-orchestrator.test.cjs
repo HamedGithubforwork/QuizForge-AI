@@ -819,9 +819,52 @@ test('full validation lifecycle requires baseline, branch commit, tests, indepen
   }
   assert.equal(validateState(legacyState), legacyState)
   assert.equal(legacyState.schemaVersion, 2)
-  assert.equal(legacyState.tasks[0].assessmentProvenanceLegacy, true)
-  assert.ok(Object.values(legacyState.tasks[0].assessments).every(item => !('invocationRef' in item)))
+  assert.equal(legacyState.tasks[0].status, 'tests_passed')
+  assert.equal(legacyState.tasks[0].assessmentProvenanceLegacy, undefined)
+  assert.deepEqual(legacyState.tasks[0].assessments, { reviewer: null, qa: null, quality: null, security: null })
+  assert.equal(legacyState.tasks[0].legacyAssessmentHistory.length, 4)
+  assert.ok(legacyState.tasks[0].legacyAssessmentHistory.every(item => item.passed === true))
   assert.equal(startNewCycle(state).reason, 'cycle_limit_reached')
+})
+
+test('schema downgrade cannot preserve validated status without exact-commit assessments', () => {
+  const state = createInitialState()
+  createPilot(state, { pilotId: 'schema-downgrade-provenance', maxCycles: 2 })
+  addTask(state, task('schema-downgrade-provenance'))
+  const selected = beginRun(state).task
+  recordBaseline(state, selected.id, { baselineMetric: 10, artifactRef: 'docs/ai-cost-controls.md' })
+  recordImplementation(state, selected.id, {
+    branch: 'codex/schema-downgrade-provenance', commitSha: 'a'.repeat(40),
+  })
+  recordTests(state, selected.id, { passed: true, artifactRef: 'scripts/production/test_runtime.py' })
+  for (const role of ['reviewer', 'qa', 'quality', 'security']) {
+    recordAssessment(state, selected.id, {
+      role,
+      passed: true,
+      artifactRef: role === 'qa' ? 'scripts/production/test_runtime.py' : 'docs/ai-cost-controls.md',
+      invocationRef: `/root/test_${role}_invocation`,
+      targetCommitSha: 'a'.repeat(40),
+    })
+  }
+  recordBenchmark(state, selected.id, { resultMetric: 8, artifactRef: 'docs/ai-cost-controls.md' })
+
+  const forged = structuredClone(state)
+  forged.schemaVersion = 1
+  for (const assessment of Object.values(forged.tasks[0].assessments)) {
+    delete assessment.invocationRef
+    delete assessment.targetCommitSha
+  }
+  for (const event of forged.checkpoint.events) {
+    delete event.invocationRef
+    delete event.assessmentCommitSha
+  }
+
+  assert.equal(validateState(forged), forged)
+  assert.equal(forged.schemaVersion, 2)
+  assert.equal(forged.tasks[0].status, 'tests_passed')
+  assert.equal(forged.tasks[0].assessmentProvenanceLegacy, undefined)
+  assert.deepEqual(forged.tasks[0].assessments, { reviewer: null, qa: null, quality: null, security: null })
+  assert.equal(forged.tasks[0].legacyAssessmentHistory.length, 4)
 })
 
 test('schema v1 mid-review checkpoints preserve old events but require fresh traceable reviews', () => {

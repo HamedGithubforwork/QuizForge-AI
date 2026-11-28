@@ -242,9 +242,15 @@ function validateTask(task) {
       }
     }
   }
-  if (task.assessmentProvenanceLegacy !== undefined &&
-      (task.assessmentProvenanceLegacy !== true || task.status !== 'validated')) {
-    throw new Error('Legacy assessment provenance is allowed only for previously validated records')
+  const legacyAssessmentHistory = task.legacyAssessmentHistory ?? []
+  if (!Array.isArray(legacyAssessmentHistory) || legacyAssessmentHistory.length > ASSESSMENT_ROLES.length ||
+      legacyAssessmentHistory.some(record => !record || typeof record !== 'object' || Array.isArray(record) ||
+        !onlyKeys(record, ['role', 'passed', 'evidenceRef']) ||
+        !ASSESSMENT_ROLES.includes(record.role) || typeof record.passed !== 'boolean')) {
+    throw new Error('Invalid legacy assessment history')
+  }
+  for (const record of legacyAssessmentHistory) {
+    assertReference(record.evidenceRef)
   }
   if (task.blocker !== undefined && task.blocker !== null) {
     if (!onlyKeys(task.blocker, ['code', 'evidenceRef', 'evidenceRevision', 'recordedAt']) ||
@@ -355,7 +361,7 @@ function validateTask(task) {
     implementation: task.implementation ?? null,
     testResult: task.testResult ?? null,
     assessments: task.assessments ?? Object.fromEntries(ASSESSMENT_ROLES.map(role => [role, null])),
-    ...(task.assessmentProvenanceLegacy === true ? { assessmentProvenanceLegacy: true } : {}),
+    ...(legacyAssessmentHistory.length ? { legacyAssessmentHistory: clone(legacyAssessmentHistory) } : {}),
     validation: task.validation ?? null,
     blocker: task.blocker ?? null,
     workPreserved: task.workPreserved ?? null,
@@ -802,18 +808,34 @@ function validatePilotSummary(summary) {
 
 function validateState(state) {
   if (state?.schemaVersion === 1 && Array.isArray(state.tasks)) {
-    // Preserve completed historical results without inventing invocation IDs.
-    // In-progress, untraceable reviews remain in the event history, but the
-    // task returns to tests_passed so reviewers must assess the current commit.
+    // Preserve old assessments as history, but never treat an editable schema
+    // version as proof that a validated task has current, traceable reviews.
     for (const task of state.tasks) {
       if (!task || typeof task !== 'object' || Array.isArray(task)) continue
       if (task.assessments !== undefined && !isValidAssessmentRecord(task.assessments)) continue
       const hasUntraceableAssessment = Object.values(task.assessments ?? {})
-        .some(assessment => assessment && !assessment.invocationRef)
-      if (task.status === 'validated') {
-        task.assessmentProvenanceLegacy = true
+        .some(assessment => assessment && (!assessment.invocationRef ||
+          assessment.targetCommitSha !== task.implementation?.commitSha))
+      if (task.status === 'validated' && hasUntraceableAssessment) {
+        task.legacyAssessmentHistory = Object.entries(task.assessments ?? {})
+          .filter(([role, assessment]) => ASSESSMENT_ROLES.includes(role) && assessment)
+          .map(([role, assessment]) => ({
+            role,
+            passed: assessment.passed,
+            evidenceRef: assessment.evidenceRef,
+          }))
+        task.status = 'tests_passed'
+        task.assessments = Object.fromEntries(ASSESSMENT_ROLES.map(role => [role, null]))
+        delete task.assessmentProvenanceLegacy
       } else if (hasUntraceableAssessment &&
           ['reviewed', 'qa_passed', 'quality_security_passed'].includes(task.status)) {
+        task.legacyAssessmentHistory = Object.entries(task.assessments ?? {})
+          .filter(([role, assessment]) => ASSESSMENT_ROLES.includes(role) && assessment)
+          .map(([role, assessment]) => ({
+            role,
+            passed: assessment.passed,
+            evidenceRef: assessment.evidenceRef,
+          }))
         task.status = 'tests_passed'
         task.assessments = Object.fromEntries(ASSESSMENT_ROLES.map(role => [role, null]))
         task.validation = null
@@ -822,6 +844,26 @@ function validateState(state) {
       }
     }
     state.schemaVersion = SCHEMA_VERSION
+  }
+  // Old schema-v2 files may already contain the legacy bypass field. It is
+  // retained only as migration history and never grants lifecycle validation.
+  if (Array.isArray(state?.tasks)) {
+    for (const task of state.tasks) {
+      if (!task || typeof task !== 'object' || Array.isArray(task) ||
+          task.assessmentProvenanceLegacy !== true) continue
+      if (task.status === 'validated') {
+        task.legacyAssessmentHistory = Object.entries(task.assessments ?? {})
+          .filter(([role, assessment]) => ASSESSMENT_ROLES.includes(role) && assessment)
+          .map(([role, assessment]) => ({
+            role,
+            passed: assessment.passed,
+            evidenceRef: assessment.evidenceRef,
+          }))
+        task.status = 'tests_passed'
+        task.assessments = Object.fromEntries(ASSESSMENT_ROLES.map(role => [role, null]))
+      }
+      delete task.assessmentProvenanceLegacy
+    }
   }
   if (!state || state.schemaVersion !== SCHEMA_VERSION ||
       !Array.isArray(state.domains) || state.domains.length !== DOMAINS.length ||
@@ -1308,7 +1350,6 @@ function validateLifecycle(task) {
     throw new Error(`Task ${task.id} lifecycle lacks Reviewer and QA passes`)
   }
   if (['reviewed', 'qa_passed', 'quality_security_passed', 'validated'].includes(task.status) &&
-      task.assessmentProvenanceLegacy !== true &&
       ['reviewer', 'qa'].some(role => !task.assessments[role]?.invocationRef ||
         task.assessments[role]?.targetCommitSha !== task.implementation.commitSha)) {
     throw new Error(`Task ${task.id} lifecycle lacks traceable Reviewer and QA invocations for its implementation commit`)
@@ -1318,7 +1359,6 @@ function validateLifecycle(task) {
     throw new Error(`Task ${task.id} lifecycle lacks quality and security passes`)
   }
   if (['quality_security_passed', 'validated'].includes(task.status) &&
-      task.assessmentProvenanceLegacy !== true &&
       ['quality', 'security'].some(role => !task.assessments[role]?.invocationRef ||
         task.assessments[role]?.targetCommitSha !== task.implementation.commitSha)) {
     throw new Error(`Task ${task.id} lifecycle lacks traceable quality/security invocations for its implementation commit`)
