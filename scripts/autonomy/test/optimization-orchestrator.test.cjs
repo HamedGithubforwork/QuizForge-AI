@@ -818,7 +818,7 @@ test('full validation lifecycle requires baseline, branch commit, tests, indepen
     delete event.assessmentCommitSha
   }
   assert.equal(validateState(legacyState), legacyState)
-  assert.equal(legacyState.schemaVersion, 2)
+  assert.equal(legacyState.schemaVersion, 3)
   assert.equal(legacyState.tasks[0].status, 'tests_passed')
   assert.equal(legacyState.tasks[0].assessmentProvenanceLegacy, undefined)
   assert.equal(legacyState.tasks[0].legacyReviewPending, true)
@@ -863,7 +863,7 @@ test('schema downgrade cannot preserve validated status without exact-commit ass
   }
 
   assert.equal(validateState(forged), forged)
-  assert.equal(forged.schemaVersion, 2)
+  assert.equal(forged.schemaVersion, 3)
   assert.equal(forged.tasks[0].status, 'tests_passed')
   assert.equal(forged.tasks[0].assessmentProvenanceLegacy, undefined)
   assert.equal(forged.tasks[0].legacyReviewPending, true)
@@ -910,12 +910,14 @@ test('legacy downgraded tasks are selectable for fresh review within a new cycle
   assert.equal(state.checkpoint.cyclesStarted, 2)
 
   for (const role of ['reviewer', 'qa', 'quality', 'security']) {
-    recordAssessment(state, selected.id, {
+    const reviewed = recordAssessment(state, selected.id, {
       role, passed: true,
       artifactRef: role === 'qa' ? 'scripts/production/test_runtime.py' : 'docs/ai-cost-controls.md',
       invocationRef: `/root/legacy_after_${role}`,
       targetCommitSha: 'a'.repeat(40),
     })
+    assert.equal(reviewed.status, role === 'reviewer' ? 'tests_passed' :
+      role === 'qa' ? 'reviewed' : role === 'quality' ? 'qa_passed' : 'quality_security_passed')
   }
   const revalidated = recordBenchmark(state, selected.id, {
     resultMetric: 7, artifactRef: 'docs/ai-cost-controls.md',
@@ -924,6 +926,11 @@ test('legacy downgraded tasks are selectable for fresh review within a new cycle
   assert.equal(revalidated.legacyReviewPending, undefined)
   assert.equal(revalidated.legacyValidationHistory.length, 1)
   assert.equal(validateState(state), state)
+  assert.deepEqual(state.checkpoint.events.filter(event =>
+    ['reviewer_passed', 'qa_passed', 'quality_passed', 'security_passed'].includes(event.type)
+  ).slice(-4).map(event => event.type), [
+    'reviewer_passed', 'qa_passed', 'quality_passed', 'security_passed',
+  ])
 })
 
 test('legacy downgrade archives exhaustion report and reopens the gate', () => {
@@ -971,6 +978,54 @@ test('legacy downgrade archives exhaustion report and reopens the gate', () => {
   assert.equal(gate.status, 'ACTIVE')
   assert.equal(gate.finalReport, null)
   assert.deepEqual(gate.historicalFinalReports, [originalFinalReport])
+  const reopenEvent = state.checkpoint.events.find(event => event.type === 'legacy_review_reopened')
+  assert.equal(reopenEvent.taskId, selected.id)
+  assert.equal(reopenEvent.reasonCode, 'legacy_review_migration')
+  const pending = preparePilot(state, { pilotId: 'legacy-exhaustion-restart-prepared' })
+  assert.equal(pending.maxCycles, 10)
+  const beforeStart = JSON.stringify(state)
+  assert.throws(() => startPreparedPilot(state), /authorization/)
+  assert.equal(JSON.stringify(state), beforeStart)
+  assert.equal(state.checkpoint.pilotId, 'legacy-exhaustion-migration')
+  assert.equal(state.checkpoint.selectedTaskId, null)
+})
+
+test('schema v2 legacy marker migrates to v3 and repeated loads are idempotent', async () => {
+  const state = createInitialState()
+  createPilot(state, { pilotId: 'schema-v2-to-v3', maxCycles: 2 })
+  addTask(state, task('schema-v2-legacy-marker'))
+  const selected = beginRun(state).task
+  recordBaseline(state, selected.id, { baselineMetric: 10, artifactRef: 'docs/ai-cost-controls.md' })
+  recordImplementation(state, selected.id, {
+    branch: 'codex/schema-v2-legacy-marker', commitSha: 'a'.repeat(40),
+  })
+  recordTests(state, selected.id, { passed: true, artifactRef: 'scripts/production/test_runtime.py' })
+  state.schemaVersion = 2
+  state.tasks[0].assessmentProvenanceLegacy = true
+  state.tasks[0].legacyAssessmentHistory = [{
+    role: 'reviewer', passed: true, evidenceRef: 'docs/ai-cost-controls.md',
+  }]
+  delete state.tasks[0].legacyValidationHistory
+  delete state.tasks[0].legacyReviewPending
+  delete state.checkpoint.optimizationGate.historicalFinalReports
+
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'qfn-schema-v2-migration-'))
+  const file = path.join(temp, 'state.json')
+  try {
+    await fs.writeFile(file, JSON.stringify(state))
+    const migrated = await loadState(file, process.cwd())
+    assert.equal(migrated.schemaVersion, 3)
+    assert.equal(migrated.tasks[0].assessmentProvenanceLegacy, undefined)
+    assert.equal(migrated.tasks[0].legacyReviewPending, true)
+    assert.deepEqual(migrated.tasks[0].assessments, { reviewer: null, qa: null, quality: null, security: null })
+    assert.deepEqual(migrated.checkpoint.optimizationGate.historicalFinalReports, [])
+    const migratedText = JSON.stringify(migrated)
+    await fs.writeFile(file, migratedText)
+    const reloaded = await loadState(file, process.cwd())
+    assert.equal(JSON.stringify(reloaded), migratedText)
+  } finally {
+    await fs.rm(temp, { recursive: true, force: true })
+  }
 })
 
 test('rejected specialist assessments preserve invocation and commit in the rejection event', () => {
@@ -1044,7 +1099,7 @@ test('schema v1 mid-review checkpoints preserve old events but require fresh tra
     state.schemaVersion = 1
 
     assert.equal(validateState(state), state)
-    assert.equal(state.schemaVersion, 2)
+    assert.equal(state.schemaVersion, 3)
     assert.equal(selected.status, 'tests_passed')
     assert.deepEqual(selected.assessments, { reviewer: null, qa: null, quality: null, security: null })
     assert.equal(selected.assessmentProvenanceLegacy, undefined)

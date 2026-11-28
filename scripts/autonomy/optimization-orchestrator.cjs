@@ -18,7 +18,7 @@ const {
   validateRunAuthorization,
 } = require('./supervised-merge-policy.cjs')
 
-const SCHEMA_VERSION = 2
+const SCHEMA_VERSION = 3
 const MAX_CYCLES = 10
 const MAX_EVENTS = 500
 const EVENT_ARCHIVE_CHUNK = 250
@@ -796,12 +796,18 @@ function sanitizeMergeDecisionRecord(state, input, result, decisionDigest) {
 function hasActionableRestartEvidence(checkpoint, tasks) {
   const priorExhaustion = checkpoint.optimizationGate.auditHistory.at(-1)
   if (priorExhaustion?.auditStatus !== 'OPTIMIZATION_EXHAUSTED') return false
-  return checkpoint.events.some(event => {
-    if (event.type !== 'optimization_resumed' || event.reasonCode !== 'new_actionable_task' || !event.taskId ||
+  return [...checkpoint.eventArchives.flat(), ...checkpoint.events].some(event => {
+    const newActionableTask = event.type === 'optimization_resumed' &&
+      event.reasonCode === 'new_actionable_task'
+    const legacyReviewMigration = event.type === 'legacy_review_reopened' &&
+      event.reasonCode === 'legacy_review_migration'
+    if ((!newActionableTask && !legacyReviewMigration) || !event.taskId ||
         Date.parse(event.at) <= Date.parse(priorExhaustion.recordedAt)) return false
     const task = tasks.find(item => item.id === event.taskId)
-    return task && ['ready', 'selected', 'baseline_established', 'implementing', 'implemented',
-      'tests_passed', 'reviewed', 'qa_passed', 'quality_security_passed'].includes(task.status)
+    return task && (legacyReviewMigration
+      ? task.legacyReviewPending === true && task.status === 'tests_passed'
+      : ['ready', 'selected', 'baseline_established', 'implementing', 'implemented',
+        'tests_passed', 'reviewed', 'qa_passed', 'quality_security_passed'].includes(task.status))
   })
 }
 
@@ -879,11 +885,11 @@ function validateState(state) {
         task.assessments = Object.fromEntries(ASSESSMENT_ROLES.map(role => [role, null]))
       }
     }
-    state.schemaVersion = SCHEMA_VERSION
+    state.schemaVersion = 2
   }
-  // Old schema-v2 files may already contain the legacy bypass field. It is
-  // retained only as migration history and never grants lifecycle validation.
-  if (Array.isArray(state?.tasks)) {
+  // Schema v2 introduced persisted legacy review fields and an archived final
+  // report. Normalize old v2 checkpoints explicitly before validating v3.
+  if (state?.schemaVersion === 2 && Array.isArray(state.tasks)) {
     for (const task of state.tasks) {
       if (!task || typeof task !== 'object' || Array.isArray(task) ||
           task.assessmentProvenanceLegacy !== true) continue
@@ -894,6 +900,9 @@ function validateState(state) {
       }
       delete task.assessmentProvenanceLegacy
     }
+    const gate = state.checkpoint?.optimizationGate
+    if (gate && gate.historicalFinalReports === undefined) gate.historicalFinalReports = []
+    state.schemaVersion = SCHEMA_VERSION
   }
   const migratedGate = state?.checkpoint?.optimizationGate
   if (legacyReviewStateChanged && migratedGate?.status === 'OPTIMIZATION_EXHAUSTED') {
@@ -905,6 +914,16 @@ function validateState(state) {
     migratedGate.lastAuditedDimensions = []
     migratedGate.stopReason = null
     migratedGate.finalReport = null
+    const pendingTask = state.tasks.find(task => task.legacyReviewPending === true)
+    if (pendingTask) {
+      state.checkpoint.eventArchives ??= []
+      const lastExhaustion = migratedGate.auditHistory.at(-1)
+      appendEvent(state, {
+        at: new Date(Date.parse(lastExhaustion.recordedAt) + 1).toISOString(),
+        type: 'legacy_review_reopened', taskId: pendingTask.id,
+        reasonCode: 'legacy_review_migration',
+      })
+    }
   }
   if (!state || state.schemaVersion !== SCHEMA_VERSION ||
       !Array.isArray(state.domains) || state.domains.length !== DOMAINS.length ||
@@ -1043,6 +1062,7 @@ function validateState(state) {
     'tests_failed', 'recovery_diagnosed', 'recovery_attempted', 'recovery_recovered',
     'preservation_archived',
     'validated', 'rejected', 'blocked', 'new_evidence', 'approval_recorded', 'optimization_resumed',
+    'legacy_review_reopened',
     'audit_completed', 'gate_stopped', 'stop_released', 'supervised_merge_revoked',
     'supervised_merge_decision', 'supervised_merge_completed', 'supervised_task_limit_reached',
   ])
@@ -1079,6 +1099,15 @@ function validateState(state) {
     if (event.type === 'pilot_prepared' &&
         (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(event.pilotId ?? '') || event.maxCycles !== MAX_CYCLES)) {
       throw new Error('Prepared pilot event must carry the unique ten-task pilot configuration')
+    }
+    if (event.type === 'legacy_review_reopened' &&
+        (event.reasonCode !== 'legacy_review_migration' ||
+         !state.tasks.some(task => task.id === event.taskId && task.legacyReviewPending === true &&
+           task.status === 'tests_passed') ||
+         checkpoint.optimizationGate.status !== 'ACTIVE' ||
+         checkpoint.optimizationGate.auditHistory.at(-1)?.auditStatus !== 'OPTIMIZATION_EXHAUSTED' ||
+         Date.parse(event.at) <= Date.parse(checkpoint.optimizationGate.auditHistory.at(-1).recordedAt))) {
+      throw new Error('Legacy review reopen event must reference pending migrated review work')
     }
     if (event.pilotStartAuthorization !== undefined) {
       if (event.type !== 'pilot_started') throw new Error('Pilot start authorization is only valid on a pilot start event')
@@ -2071,21 +2100,27 @@ function recordAssessment(state, taskId, { role, passed, artifactRef, invocation
       (task.assessments.reviewer?.passed !== true || task.assessments.qa?.passed !== true)) {
     throw new Error('Quality/security checks require Reviewer and QA passes')
   }
-  delete task.assessmentProvenanceLegacy
-  task.assessments[role] = {
+  const updatedAssessment = {
     passed, evidenceRef: artifactRef, invocationRef, targetCommitSha,
   }
+  delete task.assessmentProvenanceLegacy
+  task.assessments[role] = updatedAssessment
   if (!passed) {
     return rejectTask(state, taskId, `${role}_rejected`, artifactRef, {
       role, invocationRef, assessmentCommitSha: targetCommitSha,
     })
   }
-  if (task.assessments.reviewer?.passed && task.assessments.qa?.passed) task.status = 'reviewed'
-  if (task.assessments.quality?.passed && task.assessments.security?.passed) {
-    if (task.status !== 'reviewed') throw new Error('Quality/security checks require Reviewer and QA passes')
+  const reviewerAndQaPassed = task.assessments.reviewer?.passed === true &&
+    task.assessments.qa?.passed === true
+  const qualityAndSecurityPassed = task.assessments.quality?.passed === true &&
+    task.assessments.security?.passed === true
+  if (reviewerAndQaPassed && qualityAndSecurityPassed) {
     task.status = 'quality_security_passed'
-  } else if (task.assessments.reviewer?.passed && task.assessments.qa?.passed) {
+  } else if (reviewerAndQaPassed &&
+      (task.assessments.quality?.passed === true || task.assessments.security?.passed === true)) {
     task.status = 'qa_passed'
+  } else if (reviewerAndQaPassed) {
+    task.status = 'reviewed'
   }
   appendEvent(state, {
     type: `${role}_${passed ? 'passed' : 'rejected'}`,
