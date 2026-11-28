@@ -3148,6 +3148,11 @@ async function saveState(filePath, state, repositoryRoot = REPOSITORY_ROOT) {
     validateState(candidate)
     const persisted = await checkpointHistory.prepareHistoryForPersistence(candidate, repositoryRoot)
     await fs.writeFile(tempPath, `${JSON.stringify(persisted, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' })
+    const inlineHistoryRecords = persisted.checkpoint.events.length +
+      persisted.checkpoint.optimizationGate.auditHistory.length + persisted.checkpoint.pilotHistory.length
+    await checkpointHistory.verifyHistoryReferences(
+      repositoryRoot, persisted.checkpoint.historyArchives, inlineHistoryRecords,
+    )
     await fs.rename(tempPath, target)
     Object.assign(state, candidate)
   } finally {

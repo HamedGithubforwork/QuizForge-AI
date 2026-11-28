@@ -281,6 +281,24 @@ async function readArchive(root, reference) {
   return archive
 }
 
+async function verifyHistoryReferences(root, refs, inlineRecords = 0) {
+  const capacity = validateRefs(refs, inlineRecords)
+  const directory = await inspectArchiveDirectory(root, { required: refs.length > 0 })
+  const inventory = directory
+    ? await archiveInventory(directory)
+    : { count: 0, bytes: 0, sizes: new Map() }
+  if (inventory.count > MAX_ARCHIVE_FILES || inventory.bytes > MAX_ARCHIVE_TOTAL_BYTES) {
+    throw new Error('History archive inventory exceeds the 512-file / 32 MiB capacity')
+  }
+  for (const reference of refs) {
+    if (inventory.sizes.get(reference.digest) !== reference.bytes) {
+      throw new Error('History archive inventory does not match its references')
+    }
+    await readArchive(root, reference)
+  }
+  return { ...capacity, inventory }
+}
+
 async function hydrateHistory(state, root) {
   const refs = state.checkpoint.historyArchives ?? []
   const checkpoint = state.checkpoint
@@ -382,15 +400,14 @@ async function writeArchive(root, archive) {
 async function prepareHistoryForPersistence(state, root) {
   const checkpoint = state.checkpoint
   const refs = checkpoint.historyArchives ?? []
-  validateRefs(refs)
-  const existingBytes = refs.reduce((sum, reference) => sum + reference.bytes, 0)
-  if (existingBytes > MAX_ARCHIVE_TOTAL_BYTES) throw new Error('History archive capacity is invalid')
   const history = allHistory(state)
   const inline = {
     events: history.events.slice(-MAX_INLINE_EVENTS),
     audits: history.audits.slice(-MAX_INLINE_AUDITS),
     pilotSummaries: history.pilotSummaries.slice(-MAX_INLINE_PILOT_SUMMARIES),
   }
+  const inlineRecordCount = inline.events.length + inline.audits.length + inline.pilotSummaries.length
+  await verifyHistoryReferences(root, refs, inlineRecordCount)
   const archivedCounts = {
     events: countRefs(refs, 'eventCount'), audits: countRefs(refs, 'auditCount'),
     pilotSummaries: countRefs(refs, 'pilotCount'),
@@ -445,6 +462,12 @@ async function prepareHistoryForPersistence(state, root) {
         const hash = digest(bytes)
         return { archive, hash, bytes }
       })
+      const plannedRefs = [...refs, ...info.map(({ archive, hash, bytes }) => ({
+        digest: hash, bytes: bytes.length,
+        eventCount: archive.events.length, auditCount: archive.audits.length,
+        pilotCount: archive.pilotSummaries.length,
+      }))]
+      validateRefs(plannedRefs, inlineRecordCount)
       const uniqueNew = info.filter(item => !before.sizes.has(item.hash))
       if (before.count + uniqueNew.length > MAX_ARCHIVE_FILES ||
           before.bytes + uniqueNew.reduce((sum, item) => sum + item.bytes.length, 0) > MAX_ARCHIVE_TOTAL_BYTES) {
@@ -453,7 +476,7 @@ async function prepareHistoryForPersistence(state, root) {
       const newRefs = []
       for (const item of info) newRefs.push(await writeArchive(root, item.archive))
       const refsNext = [...refs, ...newRefs]
-      validateRefs(refsNext)
+      validateRefs(refsNext, inlineRecordCount)
       checkpoint.historyArchives = refsNext
       const after = await archiveInventory(directory)
       // Reserve one chunk of space for a durable BLOCKED history-capacity
@@ -494,5 +517,5 @@ async function prepareHistoryForPersistence(state, root) {
 
 module.exports = {
   MAX_ARCHIVE_FILE_BYTES, MAX_ARCHIVE_TOTAL_BYTES, MAX_ARCHIVE_FILES,
-  validateRef, validateRefs, hydrateHistory, prepareHistoryForPersistence,
+  validateRef, validateRefs, verifyHistoryReferences, hydrateHistory, prepareHistoryForPersistence,
 }

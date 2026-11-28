@@ -103,6 +103,48 @@ test('new pilot preserves immutable archive refs and capacity state across a dis
   } finally { await fs.rm(root, { recursive: true, force: true }) }
 })
 
+test('save rejects a removed referenced archive without replacing checkpoint or mutating loaded state', async () => {
+  const { root, file } = await fixture()
+  try {
+    const state = createInitialState()
+    startPilot(state)
+    for (let index = 0; index < 520; index += 1) addTask(state, makeTask(`missing-archive-task-${index}`))
+    await saveState(file, state, root)
+    const loaded = await loadState(file, root)
+    const reference = loaded.checkpoint.historyArchives[0]
+    assert.ok(reference)
+    const archivePath = path.join(root, 'docs/autonomy/history-archives', `${reference.digest}.json`)
+    const persistedBefore = await fs.readFile(file, 'utf8')
+    const callerBefore = structuredClone(loaded)
+    await fs.unlink(archivePath)
+
+    await assert.rejects(saveState(file, loaded, root), /inventory does not match its references/)
+    assert.equal(await fs.readFile(file, 'utf8'), persistedBefore)
+    assert.equal(JSON.parse(await fs.readFile(file, 'utf8')).checkpoint.revision, loaded.checkpoint.revision)
+    assert.deepEqual(loaded, callerBefore)
+  } finally { await fs.rm(root, { recursive: true, force: true }) }
+})
+
+test('save rejects archived plus inline history at 50,001 records before mutation', async () => {
+  const { root, file } = await fixture()
+  try {
+    const state = createInitialState()
+    startPilot(state)
+    await saveState(file, state, root)
+    const persistedBefore = await fs.readFile(file, 'utf8')
+    state.checkpoint.historyArchives = Array.from({ length: 500 }, (_, index) => ({
+      digest: index.toString(16).padStart(64, '0'), bytes: 2,
+      eventCount: 100, auditCount: 0, pilotCount: 0,
+    }))
+    const callerBefore = structuredClone(state)
+
+    await assert.rejects(saveState(file, state, root), /50,000-record safety limit/)
+    assert.equal(await fs.readFile(file, 'utf8'), persistedBefore)
+    assert.deepEqual(state, callerBefore)
+    assert.equal(JSON.parse(await fs.readFile(file, 'utf8')).checkpoint.revision, callerBefore.checkpoint.revision)
+  } finally { await fs.rm(root, { recursive: true, force: true }) }
+})
+
 test('pilot summary archive keeps a 25-item active tail and restores every older summary', async () => {
   const { root, file } = await fixture()
   try {
