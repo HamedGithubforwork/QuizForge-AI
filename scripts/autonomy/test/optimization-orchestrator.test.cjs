@@ -1028,6 +1028,72 @@ test('schema v2 legacy marker migrates to v3 and repeated loads are idempotent',
   }
 })
 
+test('schema v2 reopened exhaustion with pending legacy review gains restart evidence once', () => {
+  const state = createInitialState()
+  createPilot(state, { pilotId: 'schema-v2-reopened-exhaustion', maxCycles: 4 })
+  addTask(state, task('schema-v2-reopened-task'))
+  const selected = beginRun(state).task
+  recordBaseline(state, selected.id, { baselineMetric: 10, artifactRef: 'docs/ai-cost-controls.md' })
+  recordImplementation(state, selected.id, {
+    branch: 'codex/schema-v2-reopened-task', commitSha: 'a'.repeat(40),
+  })
+  recordTests(state, selected.id, { passed: true, artifactRef: 'scripts/production/test_runtime.py' })
+  for (const role of ['reviewer', 'qa', 'quality', 'security']) {
+    recordAssessment(state, selected.id, {
+      role, passed: true,
+      artifactRef: role === 'qa' ? 'scripts/production/test_runtime.py' : 'docs/ai-cost-controls.md',
+      invocationRef: `/root/schema_v2_${role}`,
+      targetCommitSha: 'a'.repeat(40),
+    })
+  }
+  recordBenchmark(state, selected.id, { resultMetric: 8, artifactRef: 'docs/ai-cost-controls.md' })
+  const audit = {
+    auditId: 'schema-v2-reopened-audit-one', auditedDimensions: [...AUDIT_DIMENSIONS],
+    evidenceRefs: ['docs/ai-cost-controls.md'],
+    specialistAssessments: AUDIT_ROLES.map(role => ({
+      role, finding: 'clear', evidenceRef: 'docs/ai-cost-controls.md',
+    })),
+  }
+  recordOptimizationAudit(state, audit)
+  recordOptimizationAudit(state, { ...audit, auditId: 'schema-v2-reopened-audit-two' })
+  const historicalReport = structuredClone(state.checkpoint.optimizationGate.finalReport)
+
+  const legacyTask = state.tasks[0]
+  legacyTask.legacyAssessmentHistory = ['reviewer', 'qa', 'quality', 'security'].map(role => ({
+    role, passed: true, evidenceRef: role === 'qa'
+      ? 'scripts/production/test_runtime.py' : 'docs/ai-cost-controls.md',
+  }))
+  legacyTask.legacyValidationHistory = [structuredClone(legacyTask.validation)]
+  legacyTask.status = 'tests_passed'
+  legacyTask.assessments = { reviewer: null, qa: null, quality: null, security: null }
+  legacyTask.validation = null
+  legacyTask.legacyReviewPending = true
+  const gate = state.checkpoint.optimizationGate
+  gate.status = 'ACTIVE'
+  gate.consecutiveCleanAudits = 0
+  gate.lastAuditRefs = []
+  gate.lastAuditedDimensions = []
+  gate.finalReport = null
+  gate.historicalFinalReports = [historicalReport]
+  state.schemaVersion = 2
+
+  assert.equal(validateState(state), state)
+  assert.equal(state.schemaVersion, 3)
+  const reopenEvents = state.checkpoint.events.filter(event => event.type === 'legacy_review_reopened')
+  assert.equal(reopenEvents.length, 1)
+  assert.equal(reopenEvents[0].taskId, legacyTask.id)
+  assert.equal(reopenEvents[0].reasonCode, 'legacy_review_migration')
+  const afterFirstMigration = JSON.stringify(state)
+  assert.equal(validateState(state), state)
+  assert.equal(JSON.stringify(state), afterFirstMigration)
+
+  const pending = preparePilot(state, { pilotId: 'schema-v2-reopened-prepared' })
+  assert.equal(pending.maxCycles, 10)
+  assert.throws(() => startPreparedPilot(state), /authorization/)
+  assert.equal(state.checkpoint.pilotId, 'schema-v2-reopened-exhaustion')
+  assert.equal(state.checkpoint.selectedTaskId, null)
+})
+
 test('rejected specialist assessments preserve invocation and commit in the rejection event', () => {
   const state = createInitialState()
   createPilot(state, { pilotId: 'rejected-assessment-provenance', maxCycles: 2 })

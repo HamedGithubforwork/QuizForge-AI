@@ -793,6 +793,14 @@ function sanitizeMergeDecisionRecord(state, input, result, decisionDigest) {
   }
 }
 
+function historicalExhaustionIncludesTask(gate, taskId) {
+  const lastExhaustion = gate.auditHistory?.at(-1)
+  if (lastExhaustion?.auditStatus !== 'OPTIMIZATION_EXHAUSTED') return false
+  return (gate.historicalFinalReports ?? []).some(report =>
+    report.audits?.at(-1)?.auditId === lastExhaustion.auditId &&
+    report.validatedImprovements.some(item => item.taskId === taskId))
+}
+
 function hasActionableRestartEvidence(checkpoint, tasks) {
   const priorExhaustion = checkpoint.optimizationGate.auditHistory.at(-1)
   if (priorExhaustion?.auditStatus !== 'OPTIMIZATION_EXHAUSTED') return false
@@ -805,7 +813,8 @@ function hasActionableRestartEvidence(checkpoint, tasks) {
         Date.parse(event.at) <= Date.parse(priorExhaustion.recordedAt)) return false
     const task = tasks.find(item => item.id === event.taskId)
     return task && (legacyReviewMigration
-      ? task.legacyReviewPending === true && task.status === 'tests_passed'
+      ? task.legacyReviewPending === true && task.status === 'tests_passed' &&
+        historicalExhaustionIncludesTask(checkpoint.optimizationGate, task.id)
       : ['ready', 'selected', 'baseline_established', 'implementing', 'implemented',
         'tests_passed', 'reviewed', 'qa_passed', 'quality_security_passed'].includes(task.status))
   })
@@ -830,6 +839,7 @@ function validatePilotSummary(summary) {
 
 function validateState(state) {
   let legacyReviewStateChanged = false
+  let legacySchemaUpgraded = false
   const resetLegacyReviewLifecycle = task => {
     const historyByRole = new Map((task.legacyAssessmentHistory ?? []).map(item => [item.role, item]))
     for (const [role, assessment] of Object.entries(task.assessments ?? {})) {
@@ -886,6 +896,7 @@ function validateState(state) {
       }
     }
     state.schemaVersion = 2
+    legacySchemaUpgraded = true
   }
   // Schema v2 introduced persisted legacy review fields and an archived final
   // report. Normalize old v2 checkpoints explicitly before validating v3.
@@ -903,6 +914,7 @@ function validateState(state) {
     const gate = state.checkpoint?.optimizationGate
     if (gate && gate.historicalFinalReports === undefined) gate.historicalFinalReports = []
     state.schemaVersion = SCHEMA_VERSION
+    legacySchemaUpgraded = true
   }
   const migratedGate = state?.checkpoint?.optimizationGate
   if (legacyReviewStateChanged && migratedGate?.status === 'OPTIMIZATION_EXHAUSTED') {
@@ -914,10 +926,17 @@ function validateState(state) {
     migratedGate.lastAuditedDimensions = []
     migratedGate.stopReason = null
     migratedGate.finalReport = null
-    const pendingTask = state.tasks.find(task => task.legacyReviewPending === true)
-    if (pendingTask) {
+  }
+  if (legacySchemaUpgraded && migratedGate?.status === 'ACTIVE') {
+    const lastExhaustion = migratedGate.auditHistory?.at(-1)
+    const pendingTask = state.tasks.find(task => task.legacyReviewPending === true &&
+      task.status === 'tests_passed' && historicalExhaustionIncludesTask(migratedGate, task.id))
+    const existingReopenEvent = pendingTask &&
+      [...(state.checkpoint.eventArchives ?? []).flat(), ...state.checkpoint.events].some(event =>
+        event.type === 'legacy_review_reopened' && event.taskId === pendingTask.id &&
+        Date.parse(event.at) > Date.parse(lastExhaustion.recordedAt))
+    if (pendingTask && !existingReopenEvent) {
       state.checkpoint.eventArchives ??= []
-      const lastExhaustion = migratedGate.auditHistory.at(-1)
       appendEvent(state, {
         at: new Date(Date.parse(lastExhaustion.recordedAt) + 1).toISOString(),
         type: 'legacy_review_reopened', taskId: pendingTask.id,
@@ -1104,6 +1123,7 @@ function validateState(state) {
         (event.reasonCode !== 'legacy_review_migration' ||
          !state.tasks.some(task => task.id === event.taskId && task.legacyReviewPending === true &&
            task.status === 'tests_passed') ||
+         !historicalExhaustionIncludesTask(checkpoint.optimizationGate, event.taskId) ||
          checkpoint.optimizationGate.status !== 'ACTIVE' ||
          checkpoint.optimizationGate.auditHistory.at(-1)?.auditStatus !== 'OPTIMIZATION_EXHAUSTED' ||
          Date.parse(event.at) <= Date.parse(checkpoint.optimizationGate.auditHistory.at(-1).recordedAt))) {
