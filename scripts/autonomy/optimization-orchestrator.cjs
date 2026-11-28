@@ -937,8 +937,16 @@ function validateState(state) {
         Date.parse(event.at) > Date.parse(lastExhaustion.recordedAt))
     if (pendingTask && !existingReopenEvent) {
       state.checkpoint.eventArchives ??= []
+      const latestPersistedEventAt = [...state.checkpoint.eventArchives.flat(), ...state.checkpoint.events]
+        .reduce((latest, event) => Math.max(latest, Date.parse(event.at)), Number.NEGATIVE_INFINITY)
+      const migrationTime = Date.parse(now())
+      const eventTime = new Date(Math.max(
+        migrationTime,
+        Date.parse(lastExhaustion.recordedAt) + 1,
+        latestPersistedEventAt + 1,
+      )).toISOString()
       appendEvent(state, {
-        at: new Date(Date.parse(lastExhaustion.recordedAt) + 1).toISOString(),
+        at: eventTime,
         type: 'legacy_review_reopened', taskId: pendingTask.id,
         reasonCode: 'legacy_review_migration',
       })
@@ -1119,6 +1127,8 @@ function validateState(state) {
         (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(event.pilotId ?? '') || event.maxCycles !== MAX_CYCLES)) {
       throw new Error('Prepared pilot event must carry the unique ten-task pilot configuration')
     }
+    const latestPriorEventAt = allEvents.slice(0, eventIndex)
+      .reduce((latest, prior) => Math.max(latest, Date.parse(prior.at)), Number.NEGATIVE_INFINITY)
     if (event.type === 'legacy_review_reopened' &&
         (event.reasonCode !== 'legacy_review_migration' ||
          !state.tasks.some(task => task.id === event.taskId && task.legacyReviewPending === true &&
@@ -1126,7 +1136,8 @@ function validateState(state) {
          !historicalExhaustionIncludesTask(checkpoint.optimizationGate, event.taskId) ||
          checkpoint.optimizationGate.status !== 'ACTIVE' ||
          checkpoint.optimizationGate.auditHistory.at(-1)?.auditStatus !== 'OPTIMIZATION_EXHAUSTED' ||
-         Date.parse(event.at) <= Date.parse(checkpoint.optimizationGate.auditHistory.at(-1).recordedAt))) {
+         Date.parse(event.at) <= Date.parse(checkpoint.optimizationGate.auditHistory.at(-1).recordedAt) ||
+         Date.parse(event.at) <= latestPriorEventAt)) {
       throw new Error('Legacy review reopen event must reference pending migrated review work')
     }
     if (event.pilotStartAuthorization !== undefined) {

@@ -1075,14 +1075,38 @@ test('schema v2 reopened exhaustion with pending legacy review gains restart evi
   gate.lastAuditedDimensions = []
   gate.finalReport = null
   gate.historicalFinalReports = [historicalReport]
+  const exhaustionAt = Date.parse(gate.auditHistory.at(-1).recordedAt)
+  const interveningEventAt = new Date(exhaustionAt + 10_000).toISOString()
+  state.checkpoint.events.push({
+    at: interveningEventAt, type: 'new_evidence', taskId: legacyTask.id,
+    evidenceRef: 'docs/ai-cost-controls.md', evidenceRevision: 1,
+    pilotId: state.checkpoint.pilotId,
+  })
   state.schemaVersion = 2
 
-  assert.equal(validateState(state), state)
+  const migrationAt = new Date(exhaustionAt + 20_000).toISOString()
+  const OriginalDate = global.Date
+  global.Date = class extends OriginalDate {
+    constructor(...args) {
+      if (args.length === 0) return new OriginalDate(migrationAt)
+      return new OriginalDate(...args)
+    }
+    static now() { return OriginalDate.parse(migrationAt) }
+  }
+  try {
+    assert.equal(validateState(state), state)
+  } finally {
+    global.Date = OriginalDate
+  }
   assert.equal(state.schemaVersion, 3)
   const reopenEvents = state.checkpoint.events.filter(event => event.type === 'legacy_review_reopened')
   assert.equal(reopenEvents.length, 1)
   assert.equal(reopenEvents[0].taskId, legacyTask.id)
   assert.equal(reopenEvents[0].reasonCode, 'legacy_review_migration')
+  assert.equal(reopenEvents[0].at, migrationAt)
+  assert.ok(Date.parse(reopenEvents[0].at) > exhaustionAt)
+  assert.ok(Date.parse(reopenEvents[0].at) > Date.parse(interveningEventAt))
+  assert.equal(state.checkpoint.events.at(-1), reopenEvents[0])
   const afterFirstMigration = JSON.stringify(state)
   assert.equal(validateState(state), state)
   assert.equal(JSON.stringify(state), afterFirstMigration)
