@@ -168,6 +168,8 @@ test('integration coordinator source and tests trigger autonomy verification', (
     'scripts/autonomy/test/integration-coordinator.test.cjs',
     'scripts/autonomy/trusted-integration-verifier.cjs',
     'scripts/autonomy/test/trusted-integration-verifier.test.cjs',
+    'scripts/autonomy/checkpoint-history-store.cjs',
+    'scripts/autonomy/test/checkpoint-history.test.cjs',
     'scripts/autonomy/github-pr-risk-review.cjs',
     'scripts/autonomy/test/github-pr-risk-review.test.cjs',
     'scripts/autonomy/run-trusted-github-verifier.cjs',
@@ -202,7 +204,7 @@ test('integration coordinator source and tests trigger autonomy verification', (
   const autonomyJobStart = workflow.indexOf('  autonomy-tests:')
   const requiredGateStart = workflow.indexOf('  required-pr-gate:', autonomyJobStart)
   const autonomyJob = workflow.slice(autonomyJobStart, requiredGateStart)
-  assert.match(autonomyJob, /node --test scripts\/autonomy\/test\/optimization-orchestrator\.test\.cjs scripts\/autonomy\/test\/automatic-merge-policy\.test\.cjs scripts\/autonomy\/test\/integration-coordinator\.test\.cjs scripts\/autonomy\/test\/trusted-integration-verifier\.test\.cjs scripts\/autonomy\/test\/github-native-preflight\.test\.cjs scripts\/autonomy\/test\/github-pr-risk-review\.test\.cjs scripts\/autonomy\/test\/batch-task-queue\.test\.cjs/,
+  assert.match(autonomyJob, /node --test scripts\/autonomy\/test\/optimization-orchestrator\.test\.cjs scripts\/autonomy\/test\/automatic-merge-policy\.test\.cjs scripts\/autonomy\/test\/integration-coordinator\.test\.cjs scripts\/autonomy\/test\/trusted-integration-verifier\.test\.cjs scripts\/autonomy\/test\/github-native-preflight\.test\.cjs scripts\/autonomy\/test\/github-pr-risk-review\.test\.cjs scripts\/autonomy\/test\/batch-task-queue\.test\.cjs scripts\/autonomy\/test\/checkpoint-history\.test\.cjs/,
     'autonomy CI must execute policy, coordinator, and verifier regression suites when classified relevant')
 })
 
@@ -566,17 +568,19 @@ test('actual merge-group shell validator handles local Git histories and failure
     }
   })
 
-  await t.test('each automatic-merge policy and batch queue path independently triggers autonomy tests', async t => {
+  await t.test('each automatic-merge, batch queue, and checkpoint history path independently triggers autonomy tests', async t => {
     const policyPaths = [
       'scripts/autonomy/automatic-merge-policy.cjs',
       'scripts/autonomy/test/automatic-merge-policy.test.cjs',
       'scripts/autonomy/batch-task-queue.cjs',
       'scripts/autonomy/test/batch-task-queue.test.cjs',
+      'scripts/autonomy/checkpoint-history-store.cjs',
+      'scripts/autonomy/test/checkpoint-history.test.cjs',
     ]
     const originalClassifier = fs.readFileSync(classifierPath, 'utf8')
     const policyRuleLine = originalClassifier.split(/\r?\n/).find(line =>
       policyPaths.every(policyPath => line.includes(policyPath)))
-    assert.ok(policyRuleLine, 'classifier must contain all policy and batch queue paths in its autonomy rule')
+    assert.ok(policyRuleLine, 'classifier must contain all policy, batch queue, and checkpoint history paths in its autonomy rule')
 
     function removePolicyRule(classifierText, policyPath) {
       let replacements = 0

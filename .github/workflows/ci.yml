@@ -30,6 +30,8 @@ on:
       - "scripts/autonomy/test/integration-coordinator.test.cjs"
       - "scripts/autonomy/trusted-integration-verifier.cjs"
       - "scripts/autonomy/test/trusted-integration-verifier.test.cjs"
+      - "scripts/autonomy/checkpoint-history-store.cjs"
+      - "scripts/autonomy/test/checkpoint-history.test.cjs"
       - "docs/autonomy/integration-task-graph.json"
       - ".github/workflows/quizforge-autonomy-bridge.yml"
       - ".python-version"
