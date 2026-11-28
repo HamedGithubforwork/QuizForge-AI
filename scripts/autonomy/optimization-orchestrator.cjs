@@ -18,7 +18,7 @@ const {
   validateRunAuthorization,
 } = require('./supervised-merge-policy.cjs')
 
-const SCHEMA_VERSION = 1
+const SCHEMA_VERSION = 3
 const MAX_CYCLES = 10
 const MAX_EVENTS = 500
 const EVENT_ARCHIVE_CHUNK = 250
@@ -29,6 +29,7 @@ const MAX_RECOVERY_ATTEMPTS = 2
 const MAX_PRESERVATION_ARCHIVE_BYTES = 128 * 1024
 const MAX_PRESERVED_SNAPSHOTS = MAX_RECOVERY_CASES
 const MAX_PRESERVATION_ARCHIVES = MAX_RECOVERY_CASES
+const MAX_LEGACY_FINAL_REPORTS = 5
 const MALFORMED_LOCK_RECOVERY_MS = 24 * 60 * 60 * 1000
 const DOMAINS = Object.freeze([
   'local_ai', 'backend', 'frontend', 'desktop_ui', 'reliability',
@@ -75,6 +76,7 @@ const AUDIT_ROLES = Object.freeze([
   'data_integrity_engineer',
 ])
 const IDENTITY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9@._+-]{1,79}$/
+const INVOCATION_REFERENCE_PATTERN = /^\/?[A-Za-z0-9][A-Za-z0-9._:/-]{2,159}$/
 
 const DEFAULT_STATE_PATH = path.resolve(__dirname, '../../docs/autonomy/optimization-state.json')
 const REPOSITORY_ROOT = path.resolve(__dirname, '../..')
@@ -112,7 +114,7 @@ function createInitialState() {
       eventArchives: [],
       optimizationGate: {
         status: 'ACTIVE', consecutiveCleanAudits: 0, lastAuditRefs: [], lastAuditedDimensions: [],
-        stopReason: null, finalReport: null, auditHistory: [],
+        stopReason: null, finalReport: null, historicalFinalReports: [], auditHistory: [],
       },
       mergeMode: 'manual',
       mergeAuthorization: null,
@@ -127,6 +129,52 @@ function assertReference(reference) {
     throw new Error('Invalid evidence reference; use an allowlisted GitHub URL or repository path')
   }
   return reference
+}
+
+function assertInvocationReference(reference) {
+  if (typeof reference !== 'string' || !INVOCATION_REFERENCE_PATTERN.test(reference) ||
+      reference.includes('..') || reference.includes('//') || /[\r\n]/.test(reference)) {
+    throw new Error('Invalid actual agent invocation reference')
+  }
+}
+
+function isValidAssessmentRecord(assessments) {
+  if (!assessments || typeof assessments !== 'object' || Array.isArray(assessments) ||
+      Object.keys(assessments).some(role => !ASSESSMENT_ROLES.includes(role))) return false
+  try {
+    for (const assessment of Object.values(assessments)) {
+      if (assessment === null) continue
+      const legacyKeys = ['passed', 'evidenceRef']
+      const tracedKeys = [...legacyKeys, 'invocationRef', 'targetCommitSha']
+      if ((!onlyKeys(assessment, legacyKeys) && !onlyKeys(assessment, tracedKeys)) ||
+          typeof assessment.passed !== 'boolean') return false
+      assertReference(assessment.evidenceRef)
+      if (assessment.invocationRef !== undefined || assessment.targetCommitSha !== undefined) {
+        assertInvocationReference(assessment.invocationRef)
+        if (!/^[a-f0-9]{40}$/.test(assessment.targetCommitSha ?? '')) return false
+      }
+    }
+  } catch {
+    return false
+  }
+  return true
+}
+
+function validateValidationRecord(validation) {
+  const acceptedKeys = ['accepted', 'baselineMetric', 'resultMetric', 'regression', 'evidenceRef']
+  const rejectedKeys = ['accepted', 'reasonCode', 'evidenceRef']
+  if (validation.accepted === false) {
+    if (!onlyKeys(validation, rejectedKeys) ||
+        typeof validation.reasonCode !== 'string' || validation.reasonCode.length > 48) {
+      throw new Error('Invalid rejection record')
+    }
+    if (validation.evidenceRef !== null) assertReference(validation.evidenceRef)
+  } else {
+    if (!onlyKeys(validation, acceptedKeys) || validation.accepted !== true ||
+        !Number.isFinite(validation.baselineMetric) || !Number.isFinite(validation.resultMetric) ||
+        typeof validation.regression !== 'boolean') throw new Error('Invalid benchmark record')
+    assertReference(validation.evidenceRef)
+  }
 }
 
 function validateTask(task) {
@@ -196,12 +244,44 @@ function validateTask(task) {
     for (const role of ASSESSMENT_ROLES) {
       const assessment = task.assessments[role]
       if (assessment !== undefined && assessment !== null) {
-        if (!onlyKeys(assessment, ['passed', 'evidenceRef']) || typeof assessment.passed !== 'boolean') {
+        const legacyKeys = ['passed', 'evidenceRef']
+        const tracedKeys = [...legacyKeys, 'invocationRef', 'targetCommitSha']
+        if ((!onlyKeys(assessment, legacyKeys) && !onlyKeys(assessment, tracedKeys)) ||
+            typeof assessment.passed !== 'boolean') {
           throw new Error('Invalid role assessment result')
         }
         assertReference(assessment.evidenceRef)
+        if (assessment.invocationRef !== undefined || assessment.targetCommitSha !== undefined) {
+          assertInvocationReference(assessment.invocationRef)
+          if (!/^[a-f0-9]{40}$/.test(assessment.targetCommitSha ?? '')) {
+            throw new Error('Assessment invocation requires the exact target commit SHA')
+          }
+        }
       }
     }
+  }
+  const legacyAssessmentHistory = task.legacyAssessmentHistory ?? []
+  if (!Array.isArray(legacyAssessmentHistory) || legacyAssessmentHistory.length > ASSESSMENT_ROLES.length ||
+      legacyAssessmentHistory.some(record => !record || typeof record !== 'object' || Array.isArray(record) ||
+        !onlyKeys(record, ['role', 'passed', 'evidenceRef']) ||
+        !ASSESSMENT_ROLES.includes(record.role) || typeof record.passed !== 'boolean')) {
+    throw new Error('Invalid legacy assessment history')
+  }
+  for (const record of legacyAssessmentHistory) {
+    assertReference(record.evidenceRef)
+  }
+  const legacyValidationHistory = task.legacyValidationHistory ?? []
+  if (!Array.isArray(legacyValidationHistory) || legacyValidationHistory.length > MAX_PRESERVATION_ARCHIVES) {
+    throw new Error('Invalid legacy validation history')
+  }
+  for (const record of legacyValidationHistory) validateValidationRecord(record)
+  if (task.legacyReviewPending !== undefined && task.legacyReviewPending !== true) {
+    throw new Error('Invalid legacy review state')
+  }
+  if (task.legacyReviewPending === true &&
+      ((!legacyAssessmentHistory.length && !legacyValidationHistory.length) ||
+        !['tests_passed', 'reviewed', 'qa_passed', 'quality_security_passed'].includes(task.status))) {
+    throw new Error('Legacy review state requires archived assessments and an active review lifecycle')
   }
   if (task.blocker !== undefined && task.blocker !== null) {
     if (!onlyKeys(task.blocker, ['code', 'evidenceRef', 'evidenceRevision', 'recordedAt']) ||
@@ -221,24 +301,7 @@ function validateTask(task) {
       recoveryReferences.add(reference)
     }
   }
-  if (task.validation !== undefined && task.validation !== null) {
-    const acceptedKeys = ['accepted', 'baselineMetric', 'resultMetric', 'regression', 'evidenceRef']
-    const rejectedKeys = ['accepted', 'reasonCode', 'evidenceRef']
-    if (task.validation.accepted === false) {
-      if (!onlyKeys(task.validation, rejectedKeys) ||
-          typeof task.validation.reasonCode !== 'string' || task.validation.reasonCode.length > 48) {
-        throw new Error('Invalid rejection record')
-      }
-      if (task.validation.evidenceRef !== null) assertReference(task.validation.evidenceRef)
-    } else {
-      if (!onlyKeys(task.validation, acceptedKeys) ||
-          task.validation.accepted !== true ||
-          !Number.isFinite(task.validation.baselineMetric) ||
-          !Number.isFinite(task.validation.resultMetric) ||
-          typeof task.validation.regression !== 'boolean') throw new Error('Invalid benchmark record')
-      assertReference(task.validation.evidenceRef)
-    }
-  }
+  if (task.validation !== undefined && task.validation !== null) validateValidationRecord(task.validation)
   if (task.workPreserved !== undefined && task.workPreserved !== null) {
     const workPreservedKeys = ['baseline', 'implementation', 'testResult', 'assessments', 'validation', 'priorSnapshots']
     if (!onlyKeys(task.workPreserved, workPreservedKeys)) {
@@ -312,6 +375,9 @@ function validateTask(task) {
     implementation: task.implementation ?? null,
     testResult: task.testResult ?? null,
     assessments: task.assessments ?? Object.fromEntries(ASSESSMENT_ROLES.map(role => [role, null])),
+    ...(legacyAssessmentHistory.length ? { legacyAssessmentHistory: clone(legacyAssessmentHistory) } : {}),
+    ...(legacyValidationHistory.length ? { legacyValidationHistory: clone(legacyValidationHistory) } : {}),
+    ...(task.legacyReviewPending === true ? { legacyReviewPending: true } : {}),
     validation: task.validation ?? null,
     blocker: task.blocker ?? null,
     workPreserved: task.workPreserved ?? null,
@@ -352,11 +418,22 @@ function validatePreservedSnapshot(snapshot) {
     throw new Error('Invalid preserved assessment or validation record')
   }
   for (const assessment of Object.values(snapshot.assessments)) {
+    const legacyKeys = ['passed', 'evidenceRef']
+    const tracedKeys = [...legacyKeys, 'invocationRef', 'targetCommitSha']
     if (assessment !== null &&
-        (!onlyKeys(assessment, ['passed', 'evidenceRef']) || typeof assessment.passed !== 'boolean')) {
+        ((!onlyKeys(assessment, legacyKeys) && !onlyKeys(assessment, tracedKeys)) ||
+          typeof assessment.passed !== 'boolean')) {
       throw new Error('Invalid preserved assessment or validation record')
     }
-    if (assessment !== null) assertReference(assessment.evidenceRef)
+    if (assessment !== null) {
+      assertReference(assessment.evidenceRef)
+      if (assessment.invocationRef !== undefined || assessment.targetCommitSha !== undefined) {
+        assertInvocationReference(assessment.invocationRef)
+        if (!/^[a-f0-9]{40}$/.test(assessment.targetCommitSha ?? '')) {
+          throw new Error('Preserved assessment invocation requires the exact target commit SHA')
+        }
+      }
+    }
   }
   if (snapshot.validation !== null && snapshot.validation !== undefined) {
     const rejectedKeys = ['accepted', 'reasonCode', 'evidenceRef']
@@ -716,15 +793,30 @@ function sanitizeMergeDecisionRecord(state, input, result, decisionDigest) {
   }
 }
 
+function historicalExhaustionIncludesTask(gate, taskId) {
+  const lastExhaustion = gate.auditHistory?.at(-1)
+  if (lastExhaustion?.auditStatus !== 'OPTIMIZATION_EXHAUSTED') return false
+  return (gate.historicalFinalReports ?? []).some(report =>
+    report.audits?.at(-1)?.auditId === lastExhaustion.auditId &&
+    report.validatedImprovements.some(item => item.taskId === taskId))
+}
+
 function hasActionableRestartEvidence(checkpoint, tasks) {
   const priorExhaustion = checkpoint.optimizationGate.auditHistory.at(-1)
   if (priorExhaustion?.auditStatus !== 'OPTIMIZATION_EXHAUSTED') return false
-  return checkpoint.events.some(event => {
-    if (event.type !== 'optimization_resumed' || event.reasonCode !== 'new_actionable_task' || !event.taskId ||
+  return [...checkpoint.eventArchives.flat(), ...checkpoint.events].some(event => {
+    const newActionableTask = event.type === 'optimization_resumed' &&
+      event.reasonCode === 'new_actionable_task'
+    const legacyReviewMigration = event.type === 'legacy_review_reopened' &&
+      event.reasonCode === 'legacy_review_migration'
+    if ((!newActionableTask && !legacyReviewMigration) || !event.taskId ||
         Date.parse(event.at) <= Date.parse(priorExhaustion.recordedAt)) return false
     const task = tasks.find(item => item.id === event.taskId)
-    return task && ['ready', 'selected', 'baseline_established', 'implementing', 'implemented',
-      'tests_passed', 'reviewed', 'qa_passed', 'quality_security_passed'].includes(task.status)
+    return task && (legacyReviewMigration
+      ? task.legacyReviewPending === true && task.status === 'tests_passed' &&
+        historicalExhaustionIncludesTask(checkpoint.optimizationGate, task.id)
+      : ['ready', 'selected', 'baseline_established', 'implementing', 'implemented',
+        'tests_passed', 'reviewed', 'qa_passed', 'quality_security_passed'].includes(task.status))
   })
 }
 
@@ -746,6 +838,120 @@ function validatePilotSummary(summary) {
 }
 
 function validateState(state) {
+  let legacyReviewStateChanged = false
+  let legacySchemaUpgraded = false
+  const resetLegacyReviewLifecycle = task => {
+    const historyByRole = new Map((task.legacyAssessmentHistory ?? []).map(item => [item.role, item]))
+    for (const [role, assessment] of Object.entries(task.assessments ?? {})) {
+      if (ASSESSMENT_ROLES.includes(role) && assessment) {
+        historyByRole.set(role, {
+          role, passed: assessment.passed, evidenceRef: assessment.evidenceRef,
+        })
+      }
+    }
+    task.legacyAssessmentHistory = [...historyByRole.values()].slice(-ASSESSMENT_ROLES.length)
+    const validation = task.validation
+    if (validation && !(task.legacyValidationHistory ?? []).some(item => JSON.stringify(item) === JSON.stringify(validation))) {
+      task.legacyValidationHistory = [...(task.legacyValidationHistory ?? []), clone(validation)]
+        .slice(-MAX_PRESERVATION_ARCHIVES)
+    }
+    task.status = 'tests_passed'
+    task.assessments = Object.fromEntries(ASSESSMENT_ROLES.map(role => [role, null]))
+    task.validation = null
+    task.legacyReviewPending = true
+    delete task.assessmentProvenanceLegacy
+    legacyReviewStateChanged = true
+  }
+
+  if (state?.schemaVersion === 1 && Array.isArray(state.tasks)) {
+    // Preserve old assessments as history, but never treat an editable schema
+    // version as proof that a validated task has current, traceable reviews.
+    for (const task of state.tasks) {
+      if (!task || typeof task !== 'object' || Array.isArray(task)) continue
+      if (task.assessments !== undefined && !isValidAssessmentRecord(task.assessments)) continue
+      const hasUntraceableAssessment = ASSESSMENT_ROLES.some(role => {
+        const assessment = task.assessments?.[role]
+        return assessment && (!assessment.invocationRef ||
+          assessment.targetCommitSha !== task.implementation?.commitSha)
+      })
+      const reviewLifecycle = ['tests_passed', 'reviewed', 'qa_passed', 'quality_security_passed']
+      const hasCompleteCurrentAssessmentSet = ASSESSMENT_ROLES.every(role => {
+        const assessment = task.assessments?.[role]
+        return assessment?.passed === true && assessment.invocationRef &&
+          assessment.targetCommitSha === task.implementation?.commitSha
+      })
+      const hasCurrentReviewerQa = ['reviewer', 'qa'].every(role => {
+        const assessment = task.assessments?.[role]
+        return assessment?.passed === true && assessment.invocationRef &&
+          assessment.targetCommitSha === task.implementation?.commitSha
+      })
+      if (['validated', 'quality_security_passed'].includes(task.status) && !hasCompleteCurrentAssessmentSet) {
+        resetLegacyReviewLifecycle(task)
+      } else if (['reviewed', 'qa_passed'].includes(task.status) && !hasCurrentReviewerQa) {
+        resetLegacyReviewLifecycle(task)
+      } else if (reviewLifecycle.includes(task.status) && hasUntraceableAssessment) {
+        resetLegacyReviewLifecycle(task)
+      } else if (hasUntraceableAssessment && !['blocked', 'rejected'].includes(task.status)) {
+        task.assessments = Object.fromEntries(ASSESSMENT_ROLES.map(role => [role, null]))
+      }
+    }
+    state.schemaVersion = 2
+    legacySchemaUpgraded = true
+  }
+  // Schema v2 introduced persisted legacy review fields and an archived final
+  // report. Normalize old v2 checkpoints explicitly before validating v3.
+  if (state?.schemaVersion === 2 && Array.isArray(state.tasks)) {
+    for (const task of state.tasks) {
+      if (!task || typeof task !== 'object' || Array.isArray(task) ||
+          task.assessmentProvenanceLegacy !== true) continue
+      if (task.status === 'validated') {
+        resetLegacyReviewLifecycle(task)
+      } else if (['tests_passed', 'reviewed', 'qa_passed', 'quality_security_passed'].includes(task.status)) {
+        resetLegacyReviewLifecycle(task)
+      }
+      delete task.assessmentProvenanceLegacy
+    }
+    const gate = state.checkpoint?.optimizationGate
+    if (gate && gate.historicalFinalReports === undefined) gate.historicalFinalReports = []
+    state.schemaVersion = SCHEMA_VERSION
+    legacySchemaUpgraded = true
+  }
+  const migratedGate = state?.checkpoint?.optimizationGate
+  if (legacyReviewStateChanged && migratedGate?.status === 'OPTIMIZATION_EXHAUSTED') {
+    migratedGate.historicalFinalReports = [...(migratedGate.historicalFinalReports ?? []), ...(migratedGate.finalReport ? [clone(migratedGate.finalReport)] : [])]
+      .slice(-MAX_LEGACY_FINAL_REPORTS)
+    migratedGate.status = 'ACTIVE'
+    migratedGate.consecutiveCleanAudits = 0
+    migratedGate.lastAuditRefs = []
+    migratedGate.lastAuditedDimensions = []
+    migratedGate.stopReason = null
+    migratedGate.finalReport = null
+  }
+  if (legacySchemaUpgraded && migratedGate?.status === 'ACTIVE') {
+    const lastExhaustion = migratedGate.auditHistory?.at(-1)
+    const pendingTask = state.tasks.find(task => task.legacyReviewPending === true &&
+      task.status === 'tests_passed' && historicalExhaustionIncludesTask(migratedGate, task.id))
+    const existingReopenEvent = pendingTask &&
+      [...(state.checkpoint.eventArchives ?? []).flat(), ...state.checkpoint.events].some(event =>
+        event.type === 'legacy_review_reopened' && event.taskId === pendingTask.id &&
+        Date.parse(event.at) > Date.parse(lastExhaustion.recordedAt))
+    if (pendingTask && !existingReopenEvent) {
+      state.checkpoint.eventArchives ??= []
+      const latestPersistedEventAt = [...state.checkpoint.eventArchives.flat(), ...state.checkpoint.events]
+        .reduce((latest, event) => Math.max(latest, Date.parse(event.at)), Number.NEGATIVE_INFINITY)
+      const migrationTime = Date.parse(now())
+      const eventTime = new Date(Math.max(
+        migrationTime,
+        Date.parse(lastExhaustion.recordedAt) + 1,
+        latestPersistedEventAt + 1,
+      )).toISOString()
+      appendEvent(state, {
+        at: eventTime,
+        type: 'legacy_review_reopened', taskId: pendingTask.id,
+        reasonCode: 'legacy_review_migration',
+      })
+    }
+  }
   if (!state || state.schemaVersion !== SCHEMA_VERSION ||
       !Array.isArray(state.domains) || state.domains.length !== DOMAINS.length ||
       DOMAINS.some(domain => !state.domains.includes(domain)) ||
@@ -815,20 +1021,23 @@ function validateState(state) {
   if (state.checkpoint.optimizationGate === undefined) {
     state.checkpoint.optimizationGate = {
       status: 'ACTIVE', consecutiveCleanAudits: 0, lastAuditRefs: [], lastAuditedDimensions: [],
-      stopReason: null, finalReport: null,
+      stopReason: null, finalReport: null, historicalFinalReports: [],
     }
   }
   const gate = state.checkpoint.optimizationGate
   if (gate.lastAuditedDimensions === undefined) gate.lastAuditedDimensions = []
   if (gate.stopReason === undefined) gate.stopReason = null
   if (gate.finalReport === undefined) gate.finalReport = null
+  if (gate.historicalFinalReports === undefined) gate.historicalFinalReports = []
   if (gate.auditHistory === undefined) gate.auditHistory = []
-  if (!onlyKeys(gate, ['status', 'consecutiveCleanAudits', 'lastAuditRefs', 'lastAuditedDimensions', 'stopReason', 'finalReport', 'auditHistory']) ||
+  if (!onlyKeys(gate, ['status', 'consecutiveCleanAudits', 'lastAuditRefs', 'lastAuditedDimensions', 'stopReason', 'finalReport', 'historicalFinalReports', 'auditHistory']) ||
       !['ACTIVE', 'BLOCKED', 'STOPPED', 'OPTIMIZATION_EXHAUSTED'].includes(gate.status) ||
       !Number.isInteger(gate.consecutiveCleanAudits) || gate.consecutiveCleanAudits < 0 ||
       !Array.isArray(gate.lastAuditRefs) || gate.lastAuditRefs.length > 12 ||
       !Array.isArray(gate.lastAuditedDimensions) ||
       gate.lastAuditedDimensions.some(d => !AUDIT_DIMENSIONS.includes(d)) ||
+      !Array.isArray(gate.historicalFinalReports) || gate.historicalFinalReports.length > MAX_LEGACY_FINAL_REPORTS ||
+      gate.historicalFinalReports.some(report => !validFinalReport(report)) ||
       !Array.isArray(gate.auditHistory) || gate.auditHistory.length > 100 ||
       (gate.status === 'OPTIMIZATION_EXHAUSTED' &&
        (gate.consecutiveCleanAudits < 2 || AUDIT_DIMENSIONS.some(d => !gate.lastAuditedDimensions.includes(d)))) ||
@@ -876,15 +1085,17 @@ function validateState(state) {
   const eventTypes = new Set([
     'pilot_started', 'pilot_prepared', 'task_discovered', 'selected', 'baseline', 'implemented',
     'tests_passed', 'reviewer_passed', 'qa_passed', 'quality_passed', 'security_passed',
+    'reviewer_rejected', 'qa_rejected', 'quality_rejected', 'security_rejected',
     'tests_failed', 'recovery_diagnosed', 'recovery_attempted', 'recovery_recovered',
     'preservation_archived',
     'validated', 'rejected', 'blocked', 'new_evidence', 'approval_recorded', 'optimization_resumed',
+    'legacy_review_reopened',
     'audit_completed', 'gate_stopped', 'stop_released', 'supervised_merge_revoked',
     'supervised_merge_decision', 'supervised_merge_completed', 'supervised_task_limit_reached',
   ])
   const eventKeys = [
     'at', 'type', 'pilotId', 'maxCycles', 'taskId', 'cycle', 'domain', 'metric',
-    'evidenceRef', 'branch', 'commitSha', 'reasonCode', 'blockerCode',
+    'evidenceRef', 'branch', 'commitSha', 'invocationRef', 'assessmentCommitSha', 'reasonCode', 'blockerCode',
     'evidenceRevision', 'resultMetric', 'recoveryCaseIndex', 'recoveryStrategy', 'recoveryResult',
     'initialStatus',
     'auditStatus', 'consecutiveCleanAudits', 'actionableCount', 'blockedCount', 'auditedDimensions', 'specialistRoles',
@@ -915,6 +1126,19 @@ function validateState(state) {
     if (event.type === 'pilot_prepared' &&
         (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(event.pilotId ?? '') || event.maxCycles !== MAX_CYCLES)) {
       throw new Error('Prepared pilot event must carry the unique ten-task pilot configuration')
+    }
+    const latestPriorEventAt = allEvents.slice(0, eventIndex)
+      .reduce((latest, prior) => Math.max(latest, Date.parse(prior.at)), Number.NEGATIVE_INFINITY)
+    if (event.type === 'legacy_review_reopened' &&
+        (event.reasonCode !== 'legacy_review_migration' ||
+         !state.tasks.some(task => task.id === event.taskId && task.legacyReviewPending === true &&
+           task.status === 'tests_passed') ||
+         !historicalExhaustionIncludesTask(checkpoint.optimizationGate, event.taskId) ||
+         checkpoint.optimizationGate.status !== 'ACTIVE' ||
+         checkpoint.optimizationGate.auditHistory.at(-1)?.auditStatus !== 'OPTIMIZATION_EXHAUSTED' ||
+         Date.parse(event.at) <= Date.parse(checkpoint.optimizationGate.auditHistory.at(-1).recordedAt) ||
+         Date.parse(event.at) <= latestPriorEventAt)) {
+      throw new Error('Legacy review reopen event must reference pending migrated review work')
     }
     if (event.pilotStartAuthorization !== undefined) {
       if (event.type !== 'pilot_started') throw new Error('Pilot start authorization is only valid on a pilot start event')
@@ -1000,6 +1224,20 @@ function validateState(state) {
     if (event.domain && !DOMAINS.includes(event.domain)) throw new Error('Invalid domain in checkpoint event')
     if (event.blockerCode && !BLOCKERS.includes(event.blockerCode)) throw new Error('Invalid blocker in checkpoint event')
     if (event.evidenceRef) assertReference(event.evidenceRef)
+    const assessmentRejected = ['reviewer_rejected', 'qa_rejected', 'quality_rejected', 'security_rejected']
+      .includes(event.type)
+    if (assessmentRejected && (event.reasonCode !== `${event.type.slice(0, -9)}_rejected` ||
+        event.invocationRef === undefined || event.assessmentCommitSha === undefined)) {
+      throw new Error('Rejected assessment event requires its role and invocation provenance')
+    }
+    if (event.invocationRef !== undefined || event.assessmentCommitSha !== undefined) {
+      assertInvocationReference(event.invocationRef)
+      if (!/^[a-f0-9]{40}$/.test(event.assessmentCommitSha ?? '') ||
+          !['reviewer_passed', 'qa_passed', 'quality_passed', 'security_passed',
+            'reviewer_rejected', 'qa_rejected', 'quality_rejected', 'security_rejected'].includes(event.type)) {
+        throw new Error('Assessment event invocation provenance is invalid')
+      }
+    }
     if (event.reviewerEvidenceRef) assertReference(event.reviewerEvidenceRef)
     if (event.qaEvidenceRef) assertReference(event.qaEvidenceRef)
     if (event.securityEvidenceRef) assertReference(event.securityEvidenceRef)
@@ -1222,9 +1460,19 @@ function validateLifecycle(task) {
       (task.assessments.reviewer?.passed !== true || task.assessments.qa?.passed !== true)) {
     throw new Error(`Task ${task.id} lifecycle lacks Reviewer and QA passes`)
   }
+  if (['reviewed', 'qa_passed', 'quality_security_passed', 'validated'].includes(task.status) &&
+      ['reviewer', 'qa'].some(role => !task.assessments[role]?.invocationRef ||
+        task.assessments[role]?.targetCommitSha !== task.implementation.commitSha)) {
+    throw new Error(`Task ${task.id} lifecycle lacks traceable Reviewer and QA invocations for its implementation commit`)
+  }
   if (['quality_security_passed', 'validated'].includes(task.status) &&
       (task.assessments.quality?.passed !== true || task.assessments.security?.passed !== true)) {
     throw new Error(`Task ${task.id} lifecycle lacks quality and security passes`)
+  }
+  if (['quality_security_passed', 'validated'].includes(task.status) &&
+      ['quality', 'security'].some(role => !task.assessments[role]?.invocationRef ||
+        task.assessments[role]?.targetCommitSha !== task.implementation.commitSha)) {
+    throw new Error(`Task ${task.id} lifecycle lacks traceable quality/security invocations for its implementation commit`)
   }
   if (task.status === 'validated') {
     const v = task.validation
@@ -1484,7 +1732,7 @@ function selectNextTask(state, { excludeTaskIds = [] } = {}) {
   const blockedIds = new Set(state.tasks.filter(task => task.status === 'blocked').map(task => task.id))
   const candidates = actionableTasks(state).filter(task =>
     !excluded.has(task.id) &&
-    !(task.id === previousId &&
+    !(task.id === previousId && task.legacyReviewPending !== true &&
       task.evidenceRevision <= (task.priorBlockerEvidenceRevision ?? task.evidenceRevision)) &&
     !task.dependencies.some(id => blockedIds.has(id)) && dependenciesValidated(state, task))
   candidates.sort((a, b) => taskValue(b) - taskValue(a) || a.id.localeCompare(b.id))
@@ -1494,7 +1742,8 @@ function selectNextTask(state, { excludeTaskIds = [] } = {}) {
 function actionableTasks(state) {
   const blockedIds = new Set(state.tasks.filter(task => ['blocked', 'awaiting_approval'].includes(task.status)).map(task => task.id))
   const byId = new Map(state.tasks.map(item => [item.id, item]))
-  return state.tasks.filter(task => task.status === 'ready' &&
+  return state.tasks.filter(task => (task.status === 'ready' ||
+    (task.status === 'tests_passed' && task.legacyReviewPending === true)) &&
     !task.dependencies.some(id => blockedIds.has(id)) &&
     task.dependencies.every(id => byId.get(id)?.status === 'validated'))
 }
@@ -1535,7 +1784,7 @@ function recordOptimizationAudit(state, audit = {}) {
   const credibleSpecialistImprovement = specialistAssessments.some(item => item.finding === 'improvement_confirmed')
   const gate = state.checkpoint.optimizationGate ??= {
     status: 'ACTIVE', consecutiveCleanAudits: 0, lastAuditRefs: [], lastAuditedDimensions: [],
-    stopReason: null, finalReport: null, auditHistory: [],
+    stopReason: null, finalReport: null, historicalFinalReports: [], auditHistory: [],
   }
   if (immediateStopCode) {
     gate.status = immediateStopCode === 'approval' ? 'BLOCKED' : 'STOPPED'
@@ -1670,13 +1919,13 @@ function selectTask(state) {
   })
   if (!task) return null
   try {
-    preserveAndResetStaleLifecycle(task)
+    if (task.legacyReviewPending !== true) preserveAndResetStaleLifecycle(task)
   } catch (error) {
     if (!error.message.includes('bounded work history is full')) throw error
     deferTaskForSnapshotArchive(state, task)
     return selectTask(state)
   }
-  task.status = 'selected'
+  if (task.legacyReviewPending !== true) task.status = 'selected'
   state.checkpoint.previousTaskId = task.id
   state.checkpoint.selectedTaskId = task.id
   state.checkpoint.cyclesStarted += 1
@@ -1712,6 +1961,7 @@ function preserveAndResetStaleLifecycle(task) {
   task.implementation = null
   task.testResult = null
   task.assessments = Object.fromEntries(ASSESSMENT_ROLES.map(role => [role, null]))
+  delete task.assessmentProvenanceLegacy
   task.validation = null
 }
 
@@ -1864,7 +2114,7 @@ function recordTests(state, taskId, { passed, artifactRef }) {
   return task
 }
 
-function recordAssessment(state, taskId, { role, passed, artifactRef }) {
+function recordAssessment(state, taskId, { role, passed, artifactRef, invocationRef, targetCommitSha }) {
   const task = requireSelected(state, taskId)
   if (task.status !== 'tests_passed' && task.status !== 'reviewed' && task.status !== 'qa_passed') {
     throw new Error('Independent assessments require passing focused tests')
@@ -1873,16 +2123,43 @@ function recordAssessment(state, taskId, { role, passed, artifactRef }) {
     throw new Error('Assessment role/result is invalid')
   }
   assertReference(artifactRef)
-  task.assessments[role] = { passed, evidenceRef: artifactRef }
-  if (!passed) return rejectTask(state, taskId, `${role}_rejected`, artifactRef)
-  if (task.assessments.reviewer?.passed && task.assessments.qa?.passed) task.status = 'reviewed'
-  if (task.assessments.quality?.passed && task.assessments.security?.passed) {
-    if (task.status !== 'reviewed') throw new Error('Quality/security checks require Reviewer and QA passes')
-    task.status = 'quality_security_passed'
-  } else if (task.assessments.reviewer?.passed && task.assessments.qa?.passed) {
-    task.status = 'qa_passed'
+  assertInvocationReference(invocationRef)
+  if (targetCommitSha !== task.implementation?.commitSha) {
+    throw new Error('Assessment invocation must identify the exact implemented commit')
   }
-  appendEvent(state, { type: `${role}_${passed ? 'passed' : 'rejected'}`, taskId, evidenceRef: artifactRef })
+  if (['quality', 'security'].includes(role) &&
+      (task.assessments.reviewer?.passed !== true || task.assessments.qa?.passed !== true)) {
+    throw new Error('Quality/security checks require Reviewer and QA passes')
+  }
+  const updatedAssessment = {
+    passed, evidenceRef: artifactRef, invocationRef, targetCommitSha,
+  }
+  delete task.assessmentProvenanceLegacy
+  task.assessments[role] = updatedAssessment
+  if (!passed) {
+    return rejectTask(state, taskId, `${role}_rejected`, artifactRef, {
+      role, invocationRef, assessmentCommitSha: targetCommitSha,
+    })
+  }
+  const reviewerAndQaPassed = task.assessments.reviewer?.passed === true &&
+    task.assessments.qa?.passed === true
+  const qualityAndSecurityPassed = task.assessments.quality?.passed === true &&
+    task.assessments.security?.passed === true
+  if (reviewerAndQaPassed && qualityAndSecurityPassed) {
+    task.status = 'quality_security_passed'
+  } else if (reviewerAndQaPassed &&
+      (task.assessments.quality?.passed === true || task.assessments.security?.passed === true)) {
+    task.status = 'qa_passed'
+  } else if (reviewerAndQaPassed) {
+    task.status = 'reviewed'
+  }
+  appendEvent(state, {
+    type: `${role}_${passed ? 'passed' : 'rejected'}`,
+    taskId,
+    evidenceRef: artifactRef,
+    invocationRef,
+    assessmentCommitSha: targetCommitSha,
+  })
   return task
 }
 
@@ -1915,6 +2192,7 @@ function recordBenchmark(state, taskId, payload) {
   if (regression) return rejectTask(state, taskId, 'benchmark_regression', payload.artifactRef)
   if (!improved) return rejectTask(state, taskId, 'no_measurable_improvement', payload.artifactRef)
   task.status = 'validated'
+  delete task.legacyReviewPending
   state.checkpoint.cyclesValidated += 1
   state.checkpoint.selectedTaskId = null
   appendEvent(state, { type: 'validated', taskId, resultMetric: payload.resultMetric, evidenceRef: payload.artifactRef })
@@ -1922,13 +2200,19 @@ function recordBenchmark(state, taskId, payload) {
   return task
 }
 
-function rejectTask(state, taskId, reasonCode, evidenceRef) {
+function rejectTask(state, taskId, reasonCode, evidenceRef, assessment = null) {
   const task = requireSelected(state, taskId)
   if (evidenceRef) assertReference(evidenceRef)
   task.status = 'rejected'
+  delete task.legacyReviewPending
   task.validation = { accepted: false, reasonCode, evidenceRef: evidenceRef ?? null }
   state.checkpoint.selectedTaskId = null
-  appendEvent(state, { type: 'rejected', taskId, reasonCode, evidenceRef: evidenceRef ?? null })
+  appendEvent(state, assessment
+    ? {
+        type: `${assessment.role}_rejected`, taskId, reasonCode, evidenceRef: evidenceRef ?? null,
+        invocationRef: assessment.invocationRef, assessmentCommitSha: assessment.assessmentCommitSha,
+      }
+    : { type: 'rejected', taskId, reasonCode, evidenceRef: evidenceRef ?? null })
   if (state.checkpoint.cyclesStarted >= state.checkpoint.maxCycles) stopForBudget(state)
   return task
 }
@@ -1948,6 +2232,7 @@ function blockTask(state, taskId, blockerCode, evidenceRef) {
   }
   const preservedWork = mergeWorkPreserved(task, lifecycleSnapshot(task))
   task.status = 'blocked'
+  delete task.legacyReviewPending
   task.blocker = {
     code: blockerCode,
     evidenceRef: evidenceRef ?? null,
@@ -2513,7 +2798,7 @@ function createPilot(state, { pilotId, maxCycles = MAX_CYCLES, pilotStartAuthori
     eventArchives: previousCheckpoint.eventArchives,
     optimizationGate: previousCheckpoint.optimizationGate ?? {
       status: 'ACTIVE', consecutiveCleanAudits: 0, lastAuditRefs: [], lastAuditedDimensions: [],
-      stopReason: null, finalReport: null, auditHistory: [],
+      stopReason: null, finalReport: null, historicalFinalReports: [], auditHistory: [],
     },
     mergeMode: pilotStartAuthorization?.mergeMode ?? 'manual',
     mergeAuthorization: pilotStartAuthorization?.mergeAuthorization
