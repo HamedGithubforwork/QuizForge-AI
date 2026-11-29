@@ -48,12 +48,18 @@ bytes with the process-rooted SHA-256 pin
 `ced00d5a331a64a306a602ff7c2e06f757674cb202fff18fcd8b275e7cafc1af`. It also
 requires source commit
 `d0d1ea289c05058371482cbb1521f07d478a1251` to be an ancestor of protected
-`main`. That graph-only commit precedes the verifier-pin commit in the reviewed
-PR, so it can be pinned before the PR's eventual merge commit exists; after
-merge, both commits are in protected-main ancestry. The exact GitHub Contents
-API blob is 3,806 bytes. Hash those raw GitHub blob bytes; a Windows CRLF
-checkout has different bytes and must not be used to compute this value. The
-Git blob SHA-1 is an integrity check, not an approval claim.
+`main`. That graph/checkpoint-scope commit precedes the verifier-pin commit in
+the reviewed PR, so it can be pinned before the PR's eventual merge commit
+exists. It updates the canonical graph and aligns the two checkpoint PR #691
+target fields; only the canonical graph file's raw bytes are SHA-256-pinned.
+The checkpoint remains an editable audit record and is not part of the trust
+pin. **This PR must be merged with GitHub's normal merge-commit method.** A
+squash or rebase would drop or rewrite the pinned source commit, causing the
+verifier to fail closed after merge. The normal merge commit preserves that
+source commit as an ancestor of protected `main`. The exact GitHub Contents API
+blob is 3,806 bytes. Hash those raw GitHub blob bytes; a Windows CRLF checkout
+has different bytes and must not be used to compute this value. The Git blob
+SHA-1 is an integrity check, not an approval claim.
 
 After matching the pinned graph, the verifier compares all task IDs, dependency
 edges, kinds, and PR repository, number, and target branch against the

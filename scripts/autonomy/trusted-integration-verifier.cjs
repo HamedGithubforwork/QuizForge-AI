@@ -7,10 +7,11 @@ const crypto = require('node:crypto')
 const REPOSITORY = 'HamedGithubforwork/QuizForge-AI'
 const DEFAULT_BRANCH = 'main'
 const MANIFEST_PATH = 'docs/autonomy/integration-task-graph.json'
-// Process-rooted identity for the graph commit included in the reviewed,
-// explicitly approved PR that updates this pin. The graph-only commit precedes
-// this verifier change in that PR, so after merge it is an ancestor of main.
-// This identity is deliberately not read from the graph or checkpoint.
+// Process-rooted identity for the graph/checkpoint-scope commit included in
+// the reviewed, explicitly approved PR that updates this pin. It precedes the
+// verifier change in that PR, so normal merge preserves it as a main ancestor.
+// Only graph bytes are pinned; this identity is not read from the graph or
+// checkpoint.
 const CANONICAL_GRAPH_APPROVAL_COMMIT = 'd0d1ea289c05058371482cbb1521f07d478a1251'
 const CANONICAL_GRAPH_SHA256 = 'ced00d5a331a64a306a602ff7c2e06f757674cb202fff18fcd8b275e7cafc1af'
 const API_ROOT = `https://api.github.com/repos/${REPOSITORY}`
