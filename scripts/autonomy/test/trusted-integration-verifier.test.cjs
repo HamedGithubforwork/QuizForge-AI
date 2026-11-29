@@ -10,14 +10,20 @@ const path = require('node:path')
 const { DEFAULT_CHECKPOINT, loadCheckpoint, resumeWithTrustedGitHub } = require('../integration-coordinator.cjs')
 
 const repository = 'HamedGithubforwork/QuizForge-AI'
-const mainSha = '8bf9ba6ac8aaf151982d91589ed6d765e97445ea'
-const canonicalGraphApprovalCommit = '662926ac46d2b1fbb2433f2405c299e08583ac44'
+const mainSha = '62530b21f652be9dd174f13e58a6ef06e989ed6e'
+const canonicalGraphApprovalCommit = 'd0d1ea289c05058371482cbb1521f07d478a1251'
 const merge678 = '46f3412f673b0522cc1dfce2769e7e8d7d9d6aff'
 const head678 = 'def1a9eb7a382df53246943fb4235d6407aff4b6'
 const base678 = 'aad0afeda769a6715f2ba8351294b61839ff5fe6'
 const merge695 = '4213fe2b7160bdc2e12c5e9661611544e251ae48'
 const head695 = '176fc7961781d622519597a4c8268b33d40d4514'
 const base695 = merge678
+const merge690 = '2ebca6983ec10000d44c94d0168b3a0dd107f30f'
+const head690 = '588b88521bd1104eceb5dfc94c2dd3f4a7831358'
+const base690 = '7271f89a5b0da7be713f39a7db0dcc37e6af8786'
+const merge691 = '62530b21f652be9dd174f13e58a6ef06e989ed6e'
+const head691 = 'c8032c9fa06aa99cebd28d1d1728fc7f8c1b5c9e'
+const base691 = merge690
 const graphPath = path.join(__dirname, '..', '..', '..', 'docs', 'autonomy', 'integration-task-graph.json')
 const canonicalGraphText = fsSync.readFileSync(graphPath, "utf8").split("\r\n").join("\n")
 
@@ -34,9 +40,10 @@ function pr(number, headSha, baseSha, mergeSha) {
   }
 }
 
-function fixtureApi({ graphText, failPr = new Set(), moveMain = false, badAncestry = false,
+function fixtureApi({ graphText, failPr = new Set(), moveMain = false, unprotectedMain = false, badAncestry = false,
   missingManifest = false, apiOutage = false, badPrScope = false, badParent = false,
-  badGraphAncestry = false, onRequest } = {}) {
+  badGraphAncestry = false, badPrScopeNumber = null, badParentPr = null, badBaseParentPr = null, badMergeShaPr = null,
+  badPrNumber = null, badTargetPr = null, badAncestryPr = null, swapParentOrderPr = null, onRequest } = {}) {
   const text = graphText === undefined ? canonicalGraphText :
     typeof graphText === 'string' ? graphText : JSON.stringify(graphText, null, 2) + '\n'
   const calls = []
@@ -49,7 +56,7 @@ function fixtureApi({ graphText, failPr = new Set(), moveMain = false, badAncest
     let body
     if (route === '/branches/main') {
       const number = calls.filter(item => item.includes('/branches/main')).length
-      body = { protected: true, commit: { sha: moveMain && number > 1 ? 'c'.repeat(40) : mainSha } }
+      body = { protected: !unprotectedMain, commit: { sha: moveMain && number > 1 ? 'c'.repeat(40) : mainSha } }
     } else if (route.startsWith('/contents/') && missingManifest) {
       return { ok: false, status: 404, json: async () => ({}) }
     }
@@ -65,11 +72,34 @@ function fixtureApi({ graphText, failPr = new Set(), moveMain = false, badAncest
       if (failPr.has(695)) return { ok: false, status: 503, json: async () => ({}) }
       body = pr(695, head695, base695, merge695)
       if (badPrScope) body.head.sha = 'c'.repeat(40)
+    } else if (route === '/pulls/690') {
+      if (failPr.has(690)) return { ok: false, status: 503, json: async () => ({}) }
+      body = pr(690, head690, base690, merge690)
+      if (badPrScope || badPrScopeNumber === 690) body.head.sha = 'c'.repeat(40)
+    } else if (route === '/pulls/691') {
+      if (failPr.has(691)) return { ok: false, status: 503, json: async () => ({}) }
+      body = pr(691, head691, base691, merge691)
+      if (badPrScope || badPrScopeNumber === 691) body.head.sha = 'c'.repeat(40)
+      if (badMergeShaPr === 691) body.merge_commit_sha = 'c'.repeat(40)
+      if (badPrNumber === 691) body.number = 690
+      if (badTargetPr === 691) body.base.ref = 'codex/agent-review-quality-followup-20261107'
     } else if (route === `/commits/${merge678}`) body = { sha: merge678, parents: [{ sha: base678 }, { sha: badParent ? 'c'.repeat(40) : head678 }] }
     else if (route === `/commits/${merge695}`) body = { sha: merge695, parents: [{ sha: base695 }, { sha: badParent ? 'c'.repeat(40) : head695 }] }
+    else if (route === `/commits/${merge690}`) {
+      const parents = [{ sha: badBaseParentPr === 690 ? 'c'.repeat(40) : base690 },
+        { sha: badParent || badParentPr === 690 ? 'c'.repeat(40) : head690 }]
+      body = { sha: merge690, parents: swapParentOrderPr === 690 ? parents.reverse() : parents }
+    }
+    else if (route === `/commits/${merge691}`) {
+      const parents = [{ sha: badBaseParentPr === 691 ? 'c'.repeat(40) : base691 },
+        { sha: badParent || badParentPr === 691 ? 'c'.repeat(40) : head691 }]
+      body = { sha: merge691, parents: swapParentOrderPr === 691 ? parents.reverse() : parents }
+    }
     else if (route.startsWith('/compare/')) {
-      const isGraphAncestry = route.includes('662926ac46d2b1fbb2433f2405c299e08583ac44')
-      body = { status: (isGraphAncestry ? badGraphAncestry : badAncestry) ? 'diverged' : 'ahead', behind_by: 0 }
+      const isGraphAncestry = route.includes(canonicalGraphApprovalCommit)
+      const badHistoricalAncestry = badAncestry ||
+        (badAncestryPr === 690 && route.includes(merge690)) || (badAncestryPr === 691 && route.includes(merge691))
+      body = { status: (isGraphAncestry ? badGraphAncestry : badHistoricalAncestry) ? 'diverged' : 'ahead', behind_by: 0 }
     }
     else throw new Error(`Unexpected GitHub request ${route}`)
     return { ok: true, status: 200, json: async () => body }
@@ -107,6 +137,8 @@ test('mocked GitHub API merge facts unlock the historical dependency chain witho
     assert.ok(api.calls.some(url => url.includes(`/compare/${canonicalGraphApprovalCommit}...${mainSha}`)))
     assert.ok(api.calls.some(url => url.endsWith('/pulls/678')))
     assert.ok(api.calls.some(url => url.endsWith('/pulls/695')))
+    assert.ok(api.calls.some(url => url.endsWith('/pulls/690')))
+    assert.ok(api.calls.some(url => url.endsWith('/pulls/691')))
     assert.notDeepEqual(before, await fs.readFile(temp.file))
   } finally { api.restore(); await fs.rm(temp.dir, { recursive: true, force: true }) }
 })
@@ -126,6 +158,60 @@ test('fresh session resume repeats mocked GitHub API verification instead of tru
     assert.equal(resumed.task.id, 'pr-695-reconcile')
     assert.ok(api.calls.length > firstCount)
     assert.ok(api.calls.slice(firstCount).some(url => url.endsWith('/pulls/678')))
+  } finally { api.restore(); await fs.rm(temp.dir, { recursive: true, force: true }) }
+})
+
+test('canonical #690 and #691 historical merges require exact PR identity and ordered merge parents', async t => {
+  for (const scenario of [
+    ['exact facts', {}, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge', 'pr-691-merge']],
+    ['mismatched PR #691 head', { badPrScopeNumber: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge']],
+    ['mismatched PR #691 number', { badPrNumber: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge']],
+    ['mismatched PR #691 merge SHA', { badMergeShaPr: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge']],
+    ['mismatched PR #691 target branch', { badTargetPr: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge']],
+    ['mismatched PR #691 base parent', { badBaseParentPr: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge']],
+    ['mismatched PR #691 merge parent', { badParentPr: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge']],
+    ['reversed PR #691 merge parent order', { swapParentOrderPr: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge']],
+    ['mismatched PR #691 ancestry', { badAncestryPr: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge']],
+  ]) {
+    await t.test(scenario[0], async () => {
+      const temp = await tempCheckpoint()
+      const checkpoint = await loadCheckpoint(temp.file)
+      const api = fixtureApi(scenario[1])
+      try {
+        const { verifyTrustedHistoricalMerges } = require('../trusted-integration-verifier.cjs')
+        const verified = await verifyTrustedHistoricalMerges(checkpoint)
+        assert.deepEqual([...verified], scenario[2])
+        assert.ok(api.calls.some(url => url.endsWith(`/commits/${merge690}`)))
+        assert.ok(api.calls.some(url => url.endsWith(`/commits/${merge691}`)))
+        assert.ok(api.calls.some(url => url.endsWith(`/compare/${merge690}...${mainSha}`)))
+        assert.ok(api.calls.some(url => url.endsWith(`/compare/${merge691}...${mainSha}`)))
+      } finally { api.restore(); await fs.rm(temp.dir, { recursive: true, force: true }) }
+    })
+  }
+})
+
+test('unprotected main fails before trusting historical merge records', async () => {
+  const temp = await tempCheckpoint()
+  const checkpoint = await loadCheckpoint(temp.file)
+  const api = fixtureApi({ unprotectedMain: true })
+  try {
+    const { verifyTrustedHistoricalMerges } = require('../trusted-integration-verifier.cjs')
+    await assert.rejects(verifyTrustedHistoricalMerges(checkpoint), /did not confirm a protected main revision/)
+    assert.equal(api.calls.some(url => url.includes('/pulls/')), false)
+  } finally { api.restore(); await fs.rm(temp.dir, { recursive: true, force: true }) }
+})
+
+test('checkpoint PR #691 base refs must match the canonical main target before GitHub PR evidence is read', async () => {
+  const temp = await tempCheckpoint()
+  const checkpoint = await loadCheckpoint(temp.file)
+  for (const taskId of ['pr-691-reconcile', 'pr-691-merge']) {
+    checkpoint.tasks.find(item => item.id === taskId).pr.baseRef = 'codex/agent-review-quality-followup-20261107'
+  }
+  const api = fixtureApi()
+  try {
+    const { verifyTrustedHistoricalMerges } = require('../trusted-integration-verifier.cjs')
+    await assert.rejects(verifyTrustedHistoricalMerges(checkpoint), /kinds, PR scopes, or dependency edges differ/)
+    assert.equal(api.calls.some(url => url.includes('/pulls/')), false)
   } finally { api.restore(); await fs.rm(temp.dir, { recursive: true, force: true }) }
 })
 
