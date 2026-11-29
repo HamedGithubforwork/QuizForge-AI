@@ -30,6 +30,8 @@ on:
       - "scripts/autonomy/test/integration-coordinator.test.cjs"
       - "scripts/autonomy/trusted-integration-verifier.cjs"
       - "scripts/autonomy/test/trusted-integration-verifier.test.cjs"
+      - "scripts/autonomy/checkpoint-history-store.cjs"
+      - "scripts/autonomy/test/checkpoint-history.test.cjs"
       - "docs/autonomy/integration-task-graph.json"
       - ".github/workflows/quizforge-autonomy-bridge.yml"
       - ".python-version"
@@ -275,7 +277,7 @@ jobs:
           node-version: "22"
 
       - name: Run orchestrator regression tests
-        run: node --test scripts/autonomy/test/optimization-orchestrator.test.cjs scripts/autonomy/test/automatic-merge-policy.test.cjs scripts/autonomy/test/integration-coordinator.test.cjs scripts/autonomy/test/trusted-integration-verifier.test.cjs scripts/autonomy/test/github-native-preflight.test.cjs scripts/autonomy/test/github-pr-risk-review.test.cjs scripts/autonomy/test/batch-task-queue.test.cjs
+        run: node --test scripts/autonomy/test/optimization-orchestrator.test.cjs scripts/autonomy/test/automatic-merge-policy.test.cjs scripts/autonomy/test/integration-coordinator.test.cjs scripts/autonomy/test/trusted-integration-verifier.test.cjs scripts/autonomy/test/github-native-preflight.test.cjs scripts/autonomy/test/github-pr-risk-review.test.cjs scripts/autonomy/test/batch-task-queue.test.cjs scripts/autonomy/test/checkpoint-history.test.cjs
 
   workflow-policy-tests:
     name: CI trigger policy tests
