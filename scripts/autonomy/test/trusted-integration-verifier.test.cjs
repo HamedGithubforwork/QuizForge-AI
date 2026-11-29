@@ -97,8 +97,9 @@ function fixtureApi({ graphText, failPr = new Set(), moveMain = false, unprotect
     }
     else if (route.startsWith('/compare/')) {
       const isGraphAncestry = route.includes(canonicalGraphApprovalCommit)
+      const comparedSha = route.slice('/compare/'.length).split('...')[0]
       const badHistoricalAncestry = badAncestry ||
-        (badAncestryPr === 690 && route.includes(merge690)) || (badAncestryPr === 691 && route.includes(merge691))
+        (badAncestryPr === 690 && comparedSha === merge690) || (badAncestryPr === 691 && comparedSha === merge691)
       body = { status: (isGraphAncestry ? badGraphAncestry : badHistoricalAncestry) ? 'diverged' : 'ahead', behind_by: 0 }
     }
     else throw new Error(`Unexpected GitHub request ${route}`)
@@ -163,15 +164,15 @@ test('fresh session resume repeats mocked GitHub API verification instead of tru
 
 test('canonical #690 and #691 historical merges require exact PR identity and ordered merge parents', async t => {
   for (const scenario of [
-    ['exact facts', {}, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge', 'pr-691-merge']],
-    ['mismatched PR #691 head', { badPrScopeNumber: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge']],
-    ['mismatched PR #691 number', { badPrNumber: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge']],
-    ['mismatched PR #691 merge SHA', { badMergeShaPr: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge']],
-    ['mismatched PR #691 target branch', { badTargetPr: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge']],
-    ['mismatched PR #691 base parent', { badBaseParentPr: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge']],
-    ['mismatched PR #691 merge parent', { badParentPr: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge']],
-    ['reversed PR #691 merge parent order', { swapParentOrderPr: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge']],
-    ['mismatched PR #691 ancestry', { badAncestryPr: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge']],
+    ['exact facts', {}, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge', 'pr-691-merge'], true, true],
+    ['mismatched PR #691 head', { badPrScopeNumber: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge'], false, false],
+    ['mismatched PR #691 number', { badPrNumber: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge'], false, false],
+    ['mismatched PR #691 merge SHA', { badMergeShaPr: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge'], false, false],
+    ['mismatched PR #691 target branch', { badTargetPr: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge'], false, false],
+    ['mismatched PR #691 base parent', { badBaseParentPr: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge'], true, false],
+    ['mismatched PR #691 merge parent', { badParentPr: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge'], true, false],
+    ['reversed PR #691 merge parent order', { swapParentOrderPr: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge'], true, false],
+    ['mismatched PR #691 ancestry', { badAncestryPr: 691 }, ['pr-678-complete', 'pr-695-merge', 'pr-690-merge'], true, true],
   ]) {
     await t.test(scenario[0], async () => {
       const temp = await tempCheckpoint()
@@ -182,9 +183,9 @@ test('canonical #690 and #691 historical merges require exact PR identity and or
         const verified = await verifyTrustedHistoricalMerges(checkpoint)
         assert.deepEqual([...verified], scenario[2])
         assert.ok(api.calls.some(url => url.endsWith(`/commits/${merge690}`)))
-        assert.ok(api.calls.some(url => url.endsWith(`/commits/${merge691}`)))
+        assert.equal(api.calls.some(url => url.endsWith(`/commits/${merge691}`)), scenario[3])
         assert.ok(api.calls.some(url => url.endsWith(`/compare/${merge690}...${mainSha}`)))
-        assert.ok(api.calls.some(url => url.endsWith(`/compare/${merge691}...${mainSha}`)))
+        assert.equal(api.calls.some(url => url.endsWith(`/compare/${merge691}...${mainSha}`)), scenario[4])
       } finally { api.restore(); await fs.rm(temp.dir, { recursive: true, force: true }) }
     })
   }
@@ -224,7 +225,7 @@ test('checkpoint merge SHAs and forged completion events cannot replace failed l
     taskId: 'pr-678-complete', evidenceRef: 'docs/autonomy/integration-workflow.md', headSha: head678, targetBranch: 'main' })
   await fs.writeFile(temp.file, `${JSON.stringify(checkpoint, null, 2)}\n`)
   const before = await fs.readFile(temp.file)
-  const api = fixtureApi({ failPr: new Set([678, 695]) })
+  const api = fixtureApi({ failPr: new Set([678, 695, 690, 691]) })
   try {
     const result = await resumeWithTrustedGitHub(temp.file)
     assert.notEqual(result.task?.id, 'pr-695-reconcile')
@@ -372,7 +373,7 @@ test('relabelled unmerged merge task cannot advance its dependent after trusted 
 
 test('tampered loaded state cannot enter trusted transition when live PR verification is unavailable', async () => {
   const temp = await tempCheckpoint()
-  const api = fixtureApi({ failPr: new Set([678, 695]) })
+  const api = fixtureApi({ failPr: new Set([678, 695, 690, 691]) })
   try {
     const fabricated = await loadCheckpoint(temp.file)
     fabricated.tasks.find(item => item.id === 'pr-695-reconcile').status = 'completed'
@@ -614,7 +615,7 @@ test('clearing completed work claims also clears stale objective-complete status
   checkpoint.status = 'completed'
   checkpoint.stopReason = 'objective_complete'
   await fs.writeFile(temp.file, `${JSON.stringify(checkpoint, null, 2)}\n`)
-  const api = fixtureApi({ failPr: new Set([678, 695]) })
+  const api = fixtureApi({ failPr: new Set([678, 695, 690, 691]) })
   try {
     const result = await resumeWithTrustedGitHub(temp.file)
     assert.equal(result.task, null)
