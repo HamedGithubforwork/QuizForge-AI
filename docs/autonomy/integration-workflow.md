@@ -30,7 +30,7 @@ checkpoint together with any code changes whose state must survive GitHub-based
 handoffs. Keep evidence in sanitized references and do not put prompts, model
 responses, secrets, or private user data in it.
 
-The committed integration checkpoint remains revision 24 and is a historical handoff snapshot. It records PRs 678 and 695 as merged, including #695's exact user authorization, merge commit, and post-merge CI. After #695 merged, the Coordinator selected and completed `pr-690-reconcile` using the then-current PR head and exact-head Required PR gate. It then stopped with `blocked/no_actionable_task` because PR #690's merge still awaits explicit, PR-specific authorization. This is an approval boundary, not optimization exhaustion or a failed test. The checkpoint's standing automatic-merge policy is explicitly `disabled`, with no activation events. The policy implementation PR remains ineligible for its own policy. Re-fetch live GitHub state before using any checkpoint scope or result.
+The committed integration checkpoint remains revision 24 and is a historical handoff snapshot. It still contains stale pending-approval scopes for PRs #690 and #691; those fields are audit claims, not merge proof or authorization. GitHub records #690 merged at `2ebca6983ec10000d44c94d0168b3a0dd107f30f` and #691 merged at `62530b21f652be9dd174f13e58a6ef06e989ed6e`. This verifier update adds both exact merge facts to the canonical graph so the trusted provider can re-fetch their PRs, merge parents, and ancestry on every resume. It does not change or authenticate checkpoint approval/status claims. The checkpoint's standing automatic-merge policy remains `disabled`, with no activation events. Re-fetch live GitHub state before using any checkpoint scope or result.
 
 The prepared dependency order is PR 690 → PR 691 → PRs 692 and 694; PR 698 is independent. The PR scopes below are historical snapshots, not current readiness evidence.
 
@@ -45,12 +45,21 @@ merge dependencies is `resumeWithTrustedGitHub` or
 fixed, read-only HTTPS GitHub REST provider. Historical verification fetches
 the task graph at the exact current protected-`main` SHA and compares its raw
 bytes with the process-rooted SHA-256 pin
-`4967b276a409a5f7836a6901af575f4e6d7fb1a9d7bf7f3c07c790008259b800`. The pin
-was independently computed from the 3,311-byte GitHub Contents API response
-and matches the graph blob introduced by PR #699 merge commit
-`662926ac46d2b1fbb2433f2405c299e08583ac44`. Hash exact GitHub blob bytes; a
-Windows CRLF checkout has different raw bytes and must not be used to compute
-this value. The Git blob SHA-1 is an integrity check, not an approval claim.
+`ced00d5a331a64a306a602ff7c2e06f757674cb202fff18fcd8b275e7cafc1af`. It also
+requires source commit
+`d0d1ea289c05058371482cbb1521f07d478a1251` to be an ancestor of protected
+`main`. That graph/checkpoint-scope commit precedes the verifier-pin commit in
+the reviewed PR, so it can be pinned before the PR's eventual merge commit
+exists. It updates the canonical graph and aligns the two checkpoint PR #691
+target fields; only the canonical graph file's raw bytes are SHA-256-pinned.
+The checkpoint remains an editable audit record and is not part of the trust
+pin. **This PR must be merged with GitHub's normal merge-commit method.** A
+squash or rebase would drop or rewrite the pinned source commit, causing the
+verifier to fail closed after merge. The normal merge commit preserves that
+source commit as an ancestor of protected `main`. The exact GitHub Contents API
+blob is 3,806 bytes. Hash those raw GitHub blob bytes; a Windows CRLF checkout
+has different bytes and must not be used to compute this value. The Git blob
+SHA-1 is an integrity check, not an approval claim.
 
 After matching the pinned graph, the verifier compares all task IDs, dependency
 edges, kinds, and PR repository, number, and target branch against the

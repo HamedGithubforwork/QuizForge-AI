@@ -217,7 +217,7 @@
       "pr": {
         "repository": "HamedGithubforwork/QuizForge-AI",
         "number": 691,
-        "baseRef": "codex/agent-review-quality-followup-20261107",
+        "baseRef": "main",
         "baseSha": "2008fe374d842dd0cdee7aca46046ee5474aab7a",
         "headSha": "f6c71e1d3a41bf140efced07fa4898478a04db23",
         "url": "https://github.com/HamedGithubforwork/QuizForge-AI/pull/691",
@@ -380,7 +380,7 @@
       "pr": {
         "repository": "HamedGithubforwork/QuizForge-AI",
         "number": 691,
-        "baseRef": "codex/agent-review-quality-followup-20261107",
+        "baseRef": "main",
         "baseSha": "190f6d98ca59baedddf9e7242bb8c3e63de4ec38",
         "headSha": "baddbbc98c5a14bc14f664a01f2d79390e9d70c9",
         "url": "https://github.com/HamedGithubforwork/QuizForge-AI/pull/691",

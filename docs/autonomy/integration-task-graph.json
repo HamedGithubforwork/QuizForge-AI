@@ -9,12 +9,12 @@
     { "id": "pr-695-merge", "kind": "merge", "dependencies": ["pr-695-reconcile"], "pr": { "repository": "HamedGithubforwork/QuizForge-AI", "number": 695, "baseRef": "main" } },
     { "id": "pr-698-review", "kind": "work", "dependencies": ["pr-678-complete"], "pr": { "repository": "HamedGithubforwork/QuizForge-AI", "number": 698, "baseRef": "main" } },
     { "id": "pr-690-reconcile", "kind": "work", "dependencies": ["pr-695-merge"], "pr": { "repository": "HamedGithubforwork/QuizForge-AI", "number": 690, "baseRef": "main" } },
-    { "id": "pr-691-reconcile", "kind": "work", "dependencies": ["pr-690-merge"], "pr": { "repository": "HamedGithubforwork/QuizForge-AI", "number": 691, "baseRef": "codex/agent-review-quality-followup-20261107" } },
+    { "id": "pr-691-reconcile", "kind": "work", "dependencies": ["pr-690-merge"], "pr": { "repository": "HamedGithubforwork/QuizForge-AI", "number": 691, "baseRef": "main" } },
     { "id": "pr-692-reconcile", "kind": "work", "dependencies": ["pr-691-merge"], "pr": { "repository": "HamedGithubforwork/QuizForge-AI", "number": 692, "baseRef": "codex/optimization-checkpoint-archives-20261108" } },
     { "id": "pr-694-reconcile", "kind": "work", "dependencies": ["pr-691-merge"], "pr": { "repository": "HamedGithubforwork/QuizForge-AI", "number": 694, "baseRef": "codex/optimization-checkpoint-archives-20261108" } },
     { "id": "pr-698-merge", "kind": "merge", "dependencies": ["pr-698-review"], "pr": { "repository": "HamedGithubforwork/QuizForge-AI", "number": 698, "baseRef": "main" } },
     { "id": "pr-690-merge", "kind": "merge", "dependencies": ["pr-690-reconcile"], "pr": { "repository": "HamedGithubforwork/QuizForge-AI", "number": 690, "baseRef": "main" } },
-    { "id": "pr-691-merge", "kind": "merge", "dependencies": ["pr-691-reconcile"], "pr": { "repository": "HamedGithubforwork/QuizForge-AI", "number": 691, "baseRef": "codex/agent-review-quality-followup-20261107" } },
+    { "id": "pr-691-merge", "kind": "merge", "dependencies": ["pr-691-reconcile"], "pr": { "repository": "HamedGithubforwork/QuizForge-AI", "number": 691, "baseRef": "main" } },
     { "id": "pr-692-merge", "kind": "merge", "dependencies": ["pr-692-reconcile"], "pr": { "repository": "HamedGithubforwork/QuizForge-AI", "number": 692, "baseRef": "codex/optimization-checkpoint-archives-20261108" } },
     { "id": "pr-694-merge", "kind": "merge", "dependencies": ["pr-694-reconcile"], "pr": { "repository": "HamedGithubforwork/QuizForge-AI", "number": 694, "baseRef": "codex/optimization-checkpoint-archives-20261108" } }
   ],
@@ -34,6 +34,22 @@
       "targetBranch": "main",
       "baseSha": "46f3412f673b0522cc1dfce2769e7e8d7d9d6aff",
       "mergeCommitSha": "4213fe2b7160bdc2e12c5e9661611544e251ae48"
+    },
+    {
+      "taskId": "pr-690-merge",
+      "prNumber": 690,
+      "headSha": "588b88521bd1104eceb5dfc94c2dd3f4a7831358",
+      "targetBranch": "main",
+      "baseSha": "7271f89a5b0da7be713f39a7db0dcc37e6af8786",
+      "mergeCommitSha": "2ebca6983ec10000d44c94d0168b3a0dd107f30f"
+    },
+    {
+      "taskId": "pr-691-merge",
+      "prNumber": 691,
+      "headSha": "c8032c9fa06aa99cebd28d1d1728fc7f8c1b5c9e",
+      "targetBranch": "main",
+      "baseSha": "2ebca6983ec10000d44c94d0168b3a0dd107f30f",
+      "mergeCommitSha": "62530b21f652be9dd174f13e58a6ef06e989ed6e"
     }
   ]
 }
