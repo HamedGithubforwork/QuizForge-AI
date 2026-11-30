@@ -43,7 +43,8 @@ function pr(number, headSha, baseSha, mergeSha) {
 function fixtureApi({ graphText, failPr = new Set(), moveMain = false, unprotectedMain = false, badAncestry = false,
   missingManifest = false, apiOutage = false, badPrScope = false, badParent = false,
   badGraphAncestry = false, badPrScopeNumber = null, badParentPr = null, badBaseParentPr = null, badMergeShaPr = null,
-  badPrNumber = null, badTargetPr = null, badAncestryPr = null, swapParentOrderPr = null, onRequest } = {}) {
+  badPrNumber = null, badTargetPr = null, badAncestryPr = null, identicalAncestryPr = null,
+  swapParentOrderPr = null, onRequest } = {}) {
   const text = graphText === undefined ? canonicalGraphText :
     typeof graphText === 'string' ? graphText : JSON.stringify(graphText, null, 2) + '\n'
   const calls = []
@@ -100,7 +101,14 @@ function fixtureApi({ graphText, failPr = new Set(), moveMain = false, unprotect
       const comparedSha = route.slice('/compare/'.length).split('...')[0]
       const badHistoricalAncestry = badAncestry ||
         (badAncestryPr === 690 && comparedSha === merge690) || (badAncestryPr === 691 && comparedSha === merge691)
-      body = { status: (isGraphAncestry ? badGraphAncestry : badHistoricalAncestry) ? 'diverged' : 'ahead', behind_by: 0 }
+      const identicalHistoricalAncestry =
+        (identicalAncestryPr === 690 && comparedSha === merge690) ||
+        (identicalAncestryPr === 691 && comparedSha === merge691)
+      body = {
+        status: (isGraphAncestry ? badGraphAncestry : badHistoricalAncestry)
+          ? 'diverged' : identicalHistoricalAncestry ? 'identical' : 'ahead',
+        behind_by: 0,
+      }
     }
     else throw new Error(`Unexpected GitHub request ${route}`)
     return { ok: true, status: 200, json: async () => body }
@@ -189,6 +197,33 @@ test('canonical #690 and #691 historical merges require exact PR identity and or
       } finally { api.restore(); await fs.rm(temp.dir, { recursive: true, force: true }) }
     })
   }
+})
+
+test('a failed prerequisite historical merge prevents #691 and its descendants from being trusted', async () => {
+  const temp = await tempCheckpoint()
+  const checkpoint = await loadCheckpoint(temp.file)
+  const api = fixtureApi({ failPr: new Set([690]) })
+  try {
+    const { verifyTrustedHistoricalMerges } = require('../trusted-integration-verifier.cjs')
+    const verified = await verifyTrustedHistoricalMerges(checkpoint)
+    assert.deepEqual([...verified], ['pr-678-complete', 'pr-695-merge'])
+    assert.equal(api.calls.some(url => url.endsWith('/pulls/691')), false,
+      '#691 evidence must not be accepted after its #690 historical dependency failed')
+  } finally { api.restore(); await fs.rm(temp.dir, { recursive: true, force: true }) }
+})
+
+test('an identical #691 merge-to-main comparison is valid when its merge is the current main tip', async () => {
+  const temp = await tempCheckpoint()
+  const checkpoint = await loadCheckpoint(temp.file)
+  const api = fixtureApi({ identicalAncestryPr: 691 })
+  try {
+    const { verifyTrustedHistoricalMerges } = require('../trusted-integration-verifier.cjs')
+    const verified = await verifyTrustedHistoricalMerges(checkpoint)
+    assert.deepEqual([...verified], [
+      'pr-678-complete', 'pr-695-merge', 'pr-690-merge', 'pr-691-merge',
+    ])
+    assert.ok(api.calls.some(url => url.endsWith(`/compare/${merge691}...${mainSha}`)))
+  } finally { api.restore(); await fs.rm(temp.dir, { recursive: true, force: true }) }
 })
 
 test('unprotected main fails before trusting historical merge records', async () => {

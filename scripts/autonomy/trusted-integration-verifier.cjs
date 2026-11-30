@@ -186,11 +186,35 @@ async function verifyHistoricalMerge(expected, mainSha) {
   }
 }
 
+function historicalMergeAncestors(mergeTaskId, tasksById, historicalMergeTaskIds) {
+  const ancestors = new Set()
+  const visited = new Set()
+  function visit(taskId) {
+    if (visited.has(taskId)) return
+    visited.add(taskId)
+    const task = tasksById.get(taskId)
+    for (const dependencyId of task.dependencies) {
+      if (historicalMergeTaskIds.has(dependencyId)) ancestors.add(dependencyId)
+      visit(dependencyId)
+    }
+  }
+  visit(mergeTaskId)
+  ancestors.delete(mergeTaskId)
+  return ancestors
+}
+
 async function verifyTrustedHistoricalMerges(state) {
   const { mainSha, manifest } = await readCanonicalGraph()
   assertCheckpointGraph(state, manifest)
   const trustedTaskIds = []
+  const tasksById = new Map(manifest.tasks.map(task => [task.id, task]))
+  const historicalMergeTaskIds = new Set(manifest.historicalMerges.map(merge => merge.taskId))
   for (const merge of manifest.historicalMerges) {
+    // A live merge fact cannot release downstream work when an earlier
+    // historical merge in its canonical dependency chain is unverified.
+    const requiredHistoricalAncestors = historicalMergeAncestors(
+      merge.taskId, tasksById, historicalMergeTaskIds)
+    if ([...requiredHistoricalAncestors].some(taskId => !trustedTaskIds.includes(taskId))) continue
     try {
       await verifyHistoricalMerge(merge, mainSha)
       trustedTaskIds.push(merge.taskId)
