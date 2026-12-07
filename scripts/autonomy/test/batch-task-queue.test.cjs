@@ -143,3 +143,71 @@ test('restart distinguishes reserved, created, present, and missing actual workt
   assert.throws(() => queue.recordWorktree(resumed, 'second', 'relative-path'), /absolute/)
   assert.deepEqual(queue.selectTasks(resumed).taskIds, [])
 })
+
+
+const budgeted = require('../budgeted-run.cjs')
+const observed = require('../agent-observations.cjs')
+test('budget ranks value without bypassing path or dependency gates', () => {
+  const batch=create([task('first',['docs/**']),task('second',['docs/a.md']),task('third',['e2e/**'],['first']),task('fourth',['backend/**'])])
+  const run=budgeted.createRun(batch,6,[{taskId:'first',value:2,units:4},{taskId:'second',value:10,units:3},{taskId:'third',value:99,units:1},{taskId:'fourth',value:2,units:4}])
+  const next=budgeted.selectRun(run)
+  assert.deepEqual(next.taskIds,['second'])
+  assert.equal(next.remainingUnits,3)
+  assert.equal(run.reservations.length,0)
+  assert.equal(next.run.batch.max_parallel,2)
+  assert.deepEqual(next.run.batch.tasks.map(t=>t.id),batch.tasks.map(t=>t.id))
+  assert.equal(budgeted.selectRun(next.run).budgetOrEstimateBlocked,true)
+})
+test('budget persists running reservations and charges another attempt',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'qf-budget-'))
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}))
+  const file=path.join(dir,'run.json')
+  const run=budgeted.createRun(create([task('first',['docs/**'])]),4,[{taskId:'first',value:2,units:2}])
+  const selected=budgeted.selectRun(run).run
+  await budgeted.saveRun(file,selected)
+  const recovered=await budgeted.loadRun(file)
+  assert.deepEqual(budgeted.selectRun(recovered).taskIds,[])
+  const retried=budgeted.recordRunTask(budgeted.recordRunTask(recovered,'first','blocked'),'first','queued')
+  const second=budgeted.selectRun(retried)
+  assert.deepEqual(second.run.reservations.map(r=>r.attempt),[1,2])
+  assert.equal(second.remainingUnits,0)
+  const again=budgeted.recordRunTask(budgeted.recordRunTask(second.run,'first','blocked'),'first','queued')
+  assert.deepEqual(budgeted.selectRun(again).taskIds,[])
+  assert.throws(()=>budgeted.selectRun({...second.run,limitUnits:1}),/budget/)
+})
+test('budgeted selection does not release merge dependency without live observations',()=>{
+  const run=budgeted.createRun(create([task('first',['docs/**']),task('child',['e2e/**'],['first'])]),4,[{taskId:'first',value:1,units:1},{taskId:'child',value:8,units:1}])
+  const selected=budgeted.selectRun(run)
+  assert.deepEqual(selected.taskIds,['first'])
+  const ready=budgeted.recordRunTask(selected.run,'first','awaiting_merge',pr)
+  assert.deepEqual(budgeted.selectRun(ready).taskIds,[])
+  assert.deepEqual(budgeted.selectRun(ready,{mainSha,merges:[merge]}).taskIds,['child'])
+})
+test('unknown usage stays unknown and duplicate attempts fail',()=>{
+  const one={attemptId:'a',taskId:'first',role:'reviewer',outcome:'completed',elapsedMs:100,inputTokens:20,cachedInputTokens:5,outputTokens:4,costMicros:null}
+  const two={...one,attemptId:'b',outcome:'interrupted',inputTokens:null,cachedInputTokens:null}
+  const result=observed.summarizeUsage([one,two])
+  assert.deepEqual(result.total.metrics.inputTokens,{knownTotal:20,unknownCount:1,total:null})
+  assert.equal(result.total.metrics.elapsedMs.total,200)
+  assert.equal(result.total.metrics.costMicros.total,null)
+  assert.equal(result.byRole.reviewer.failedAttempts,1)
+  assert.throws(()=>observed.summarizeUsage([one,one]),/duplicate/)
+  assert.throws(()=>observed.summarizeUsage([{...one,cachedInputTokens:21}]),/Cached/)
+})
+test('CLI parser does not assume interrupted or multiple turns are complete',()=>{
+  const turn=JSON.stringify({type:'turn.completed',usage:{input_tokens:20,cached_input_tokens:5,output_tokens:4}})
+  assert.deepEqual(observed.parseCodexUsage(turn),{inputTokens:20,cachedInputTokens:5,outputTokens:4,costMicros:null})
+  assert.equal(observed.parseCodexUsage(turn+'\n'+turn).inputTokens,null)
+  assert.equal(observed.parseCodexUsage(turn+'\n{"type":"turn.failed"}').inputTokens,null)
+  assert.throws(()=>observed.parseCodexUsage('{'))
+})
+test('evidence lookup is advisory and exact-revision only',()=>{
+  const scope={repository:pr.repository,headSha:pr.headSha,baseSha:mainSha,target:'main',role:'reviewer'}
+  const record={...scope,invocationId:'thread-1',outputRef:'result-1',state:'completed'}
+  const match=observed.evidenceHints([record],scope)
+  assert.equal(match.trust,'UNVERIFIED_LOCATORS_ONLY')
+  assert.equal(match.matches.length,1)
+  assert.equal(observed.evidenceHints([record],{...scope,baseSha:merge.mergeSha}).matches.length,0)
+  assert.equal(observed.evidenceHints([record],{...scope,headSha:merge.mergeSha}).matches.length,0)
+  assert.throws(()=>observed.evidenceHints([record,record],scope),/duplicate/)
+})
