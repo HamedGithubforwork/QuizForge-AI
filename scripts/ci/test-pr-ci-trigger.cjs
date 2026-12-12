@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict')
-const { spawnSync } = require('node:child_process')
+const { execFileSync, spawnSync } = require('node:child_process')
 const http = require('node:http')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -13,6 +13,22 @@ const workflowPath = path.join(repositoryRoot, '.github/workflows/ci.yml')
 const classifierPath = path.join(repositoryRoot, 'scripts/ci/classify-changed-files.sh')
 const mergeGroupValidatorPath = path.join(repositoryRoot, 'scripts/ci/validate-merge-group-commits.sh')
 const requiredGateName = 'Required PR gate'
+
+test('every tracked workflow matches the independently reviewed inventory', () => {
+  const { TRUSTED_WORKFLOW_BLOBS } = require('../autonomy/github-pr-risk-review.cjs')
+  // Compare committed blobs directly so checkout line endings cannot change the hashes.
+  const tree = execFileSync('git', ['ls-tree','-r','-z','HEAD','--','.github/workflows'], {
+    cwd: repositoryRoot, encoding: 'utf8',
+  })
+  const tracked = {}
+  for (const entry of tree.split('\0').filter(Boolean)) {
+    const match = /^100(?:644|755) blob ([a-f0-9]{40})\t(\.github\/workflows\/[^/]+)$/.exec(entry)
+    assert.ok(match, 'The workflow inventory must contain only regular top-level files')
+    tracked[match[2]] = match[1]
+  }
+  assert.deepEqual(tracked, TRUSTED_WORKFLOW_BLOBS,
+    'Review workflow additions, removals and edits before updating the trusted inventory')
+})
 
 function bashExecutable() {
   return process.platform === 'win32' && fs.existsSync('C:/Program Files/Git/bin/bash.exe')

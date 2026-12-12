@@ -55,7 +55,7 @@ const TRUSTED_WORKFLOW_BLOBS = Object.freeze({
   '.github/workflows/lightsail-study-notifier-activation.yml':'11e93dcb952464d634105fcfe9716601fd3076e8',
   '.github/workflows/local-ai-prompt-v3.yml':'777112cece7c1cb1a17a44d5e048949438cf632f',
   '.github/workflows/local-ai-prompt-v4.yml':'b8ecaadd4ade39a70434684e01ccdc1f1a0fbc0f',
-  '.github/workflows/local-ai-targeted-practice-diagnostic.yml':'d5e9bcd4f00e91cf62581bc6faa33c739ebfe782',
+  '.github/workflows/local-ai-targeted-practice-diagnostic.yml':'83b4fd2ca02a094350f5cb6dc73fdd712b58dd5d',
   '.github/workflows/mutation-testing.yml':'2e8b35b9ccfff60a2081cd53c46c3c05dea223c5',
   '.github/workflows/production-google-activation.yml':'b85f94ca46fc10c58e40d128030760162644f0f2',
   '.github/workflows/production-google-incident.yml':'448eaf1dea7b44456dd5408c651b2b0e3d245eb9',
