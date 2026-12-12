@@ -7,6 +7,10 @@ const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const test = require('node:test')
 const { verifyRequiredPrGate } = require('./verify-required-pr-gate.cjs')
+const {
+  readGuide, verifyPolicy, changeRule,
+  verifyGuideIndex, verifyAuthorityRules, verifyAuthorityRegressions, verifyManualRules,
+} = require('../autonomy/test/agent-guide.cjs')
 
 const repositoryRoot = path.resolve(__dirname, '../..')
 const workflowPath = path.join(repositoryRoot, '.github/workflows/ci.yml')
@@ -875,9 +879,27 @@ test('merge-group Required PR gate rejects skipped relevant tests and policy che
   })), /must run and pass/)
 })
 
-test('Coordinator and CI assessors require actual event and check evidence', () => {
+// Documentation-only PRs can skip the autonomy job. Run the same safeguards here.
+test('Coordinator instructions link all workflow guides', verifyGuideIndex)
+test('standing policy and history rules remain scoped', verifyAuthorityRules)
+test('standing policy checks reject retroactive authority', verifyAuthorityRegressions)
+test('manual approval, concurrency and mandatory PR reviews remain enforced', verifyManualRules)
+
+test('Coordinator requires event filters and a completed run associated with the current PR', () => {
+  const publication = readGuide('publication')
+  const requirements = {
+    'Trigger inspection': 'event, activity types, branch filters, path filters, label filters',
+    [`${requiredGateName} evidence`]: 'completed GitHub Actions run, intended PR, current head SHA, current check context',
+  }
+  verifyPolicy(publication, requirements)
+  assert.throws(() => verifyPolicy(changeRule(publication, `${requiredGateName} evidence`, 'any run'), requirements),
+    /Required PR gate evidence/)
+  assert.throws(() => verifyPolicy(changeRule(publication, 'Trigger inspection', 'event'), requirements),
+    /Trigger inspection/)
+})
+
+test('CI assessors require actual event and check evidence', () => {
   const policies = [
-    ['AGENTS.md', /actual completed Actions run/i, /activity types/i, /Required PR gate/i],
     ['.codex/agents/reviewer.toml', /actual completed Actions run/i, /activity types/i, /merge context/i],
     ['.codex/agents/qa.toml', /actual completed Actions run/i, /base-branch\/path\/label filters/i, /Required PR gate association/i],
     ['.codex/agents/release-reliability-engineer.toml', /actual Actions run/i, /event and activity types/i, /downstream/i],

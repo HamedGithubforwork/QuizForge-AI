@@ -1,5 +1,11 @@
 # Independent review and evidence
 
+## Match the review to the risk
+
+For small edits, the Reviewer checks the actual diff against the request and QA independently verifies the affected output or focused check. A brief record of the checks and findings is enough when no additional reporting requirement applies. Escalate edits that alter behavior, permissions, safeguards, policy, or external effects, regardless of size.
+
+For standard changes, inspect the affected workflow below. For high-risk changes, also verify failure containment, reversibility, and relevant specialist evidence. Document unresolved risks and block integration until the required safeguards pass.
+
 ## Review the affected workflow
 
 For meaningful changes, require risk-based review of the complete affected workflow, including cross-file and cross-service contracts, proxy/server/application limits, configuration behavior, data flow and validation boundaries, error propagation, related PR interactions, regression exposure, and architecture. Individually correct files or green CI alone do not establish readiness.
@@ -11,6 +17,11 @@ Include the architecture rubric in the existing Reviewer profile and use it auto
 Reviewer may nominate evidence-backed technical-debt tasks in directly related code when a concrete maintenance, correctness, or testability risk is demonstrated. Prioritize by expected impact and do not create work from subjective preferences.
 
 ## Verify the evidence
+
+| Policy | Requirement |
+| --- | --- |
+| Invocation evidence | Active collaboration-tool record, target commit SHA, completed result |
+| Checkpoint assertions alone | Insufficient |
 
 Reviewer and QA are independent, read-only roles. The implementer does not approve their own work. Report disagreements and unresolved findings to the user.
 

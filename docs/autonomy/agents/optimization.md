@@ -61,4 +61,4 @@ establish exhaustion.
 
 Keep run authorization, resource/task limits, attempted/completed/rejected/blocked tasks, PRs, exact heads and merge SHAs, tests/reviews/CI, benchmark results, resource use, revocations, and stops in the version-controlled checkpoint/report. After the run, provide one consolidated report. Do not require the user to follow routine intermediate steps.
 
-See the [supervised merge guide](../supervised-merge.md) for the start, monitor, stop/revoke, evidence, and reporting procedure. Do not start a real optimization pilot for this feature until PR #691 and its required dependencies are integrated and validated.
+See the [supervised merge guide](../supervised-merge.md) for start, monitoring, revocation and reporting. Verify the [Local Qwen prerequisites](checkpoints.md#local-qwen-pilot-prerequisite) before any real pilot for this feature.

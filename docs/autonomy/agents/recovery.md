@@ -38,4 +38,4 @@ budget, including tasks later blocked. Investigations, recovery attempts, and
 reports do not add selections or completed cycles. Preserve prior pilot
 checkpoints and never restart indefinitely.
 
-Before starting, apply the [optimization limits](optimization.md) and [supervised authorization requirements](merging.md).
+Before starting, apply the [optimization limits](optimization.md), [Local Qwen prerequisites](checkpoints.md#local-qwen-pilot-prerequisite) when applicable, and [supervised authorization requirements](merging.md).

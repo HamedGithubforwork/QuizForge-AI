@@ -1,10 +1,23 @@
 # PR readiness and merge authorization
 
+## Review and decision rules
+
+| Policy | Requirement |
+| --- | --- |
+| Default merge mode | Manual |
+| Manual approval scope | Repository, PR number, head SHA, target branch |
+| Every PR | Independent Reviewer, independent QA, applicable specialists, final independent Merge Manager |
+| Automatic candidates | Security/Privacy |
+| Sourcery AI | Optional |
+| Standing policy default | Disabled |
+| Standing policy scope | PRs created after activation only |
+| Refresh before each merge decision | Live PR, CI, rulesets |
+
 ## Read-only review
 
 Default to read-only PR review. The Merge Manager must identify the exact repository, PR number, current head SHA, and intended destination. Independently inspect current GitHub evidence and report blockers or unverifiable checks. Do not edit PRs, comment, trigger workflows, or merge during read-only tests.
 
-Mandatory PR assessments are independent Codex Reviewer and QA reviews, Security/Privacy when applicable and for every automatic-merge candidate, relevant specialist assessments, and a final independent Merge Manager review, together with all GitHub-required CI and protection checks. Sourcery AI is optional supplementary review only. Its absence, delay, or rate limit must not block work when mandatory safeguards pass, and it must not be made a required check or approval. Investigate every actionable Sourcery finding on its technical merits. Unresolved material correctness/security concerns still block integration, and do not bypass actual GitHub-required checks or review-thread resolution rules.
+Apply the required reviews above alongside all GitHub-required CI and protection checks. Never require Sourcery AI as a check or approval. Its absence, delay, or rate limit cannot block work when all mandatory safeguards pass. Investigate every actionable finding on its technical merits. Unresolved material correctness or security concerns block integration. Respect GitHub-required checks and review-thread resolution rules.
 
 ## Manual approval
 
@@ -16,7 +29,7 @@ Potential low-risk categories are candidates only. Authentication, authorization
 
 **Supervised Autonomous is opt-in per bounded run.** The user must explicitly authorize the exact repository, run/pilot ID, objectives, allowed change categories, task/cycle limits, resource budget, and validity period. The checkpoint records the authorization claim and its evidence. The Coordinator must verify the actual user authorization. A recovered checkpoint is not new authorization. Revoke immediately when requested or when the scope is no longer valid.
 
-Do not apply supervised-run merge authorization retroactively to PRs that existed before that run began, including the integration stack (#695, #690, #691, #692, #694). Those PRs require individual Manual approval.
+Every PR predating the run requires individual Manual approval.
 
 Within an active supervised run, the Merge Manager may merge a candidate without a new per-PR prompt only when the recorded run authorization is active and matches the candidate, its actual final diff and consequences are independently reviewed, and every existing review, QA, security/specialist, exact-head CI, branch protection, conflict, and side-effect gate passes. The user-level run authorization is the only authority for this limited exception. No agent may widen it.
 
@@ -26,7 +39,7 @@ Use the [supervised merge guide](../supervised-merge.md) for start, monitoring, 
 
 ## Standing low-risk policy
 
-A separate standing low-risk auto-merge policy may replace per-PR approval only after its enabling changes are merged manually and the repository owner explicitly activates the exact policy version for this repository and `main`. The policy is disabled by default, is not activated by merging its own implementation, and applies only to PRs created after the recorded activation time. Existing PRs, including #698 and the integration stack, remain on the individual-approval path.
+The standing low-risk policy may replace individual approval only after its enabling changes are merged manually and the repository owner explicitly activates the exact policy version for this repository and `main`. Merging the implementation never activates it. All pre-existing PRs retain individual approval requirements.
 
 When the standing policy is active, the Coordinator autonomously coordinates Developer implementation, independent Reviewer and QA assessments, exact-head Security assessment, and a final independent Merge Manager review. The Merge Manager alone may merge an eligible new PR after re-fetching its exact head/base and every live safeguard immediately before the merge. Any uncertainty, failed/missing evidence, unresolved material concern, conflict, changed SHA, or deployment/spend risk blocks the merge and is reported. Do not request per-PR approval for an eligible PR while the policy remains active.
 
