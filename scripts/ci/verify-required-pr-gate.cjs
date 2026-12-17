@@ -7,7 +7,7 @@ const CONDITIONAL_JOB_RESULTS = Object.freeze([
 ])
 
 const EXPECTED_IDENTITY = Object.freeze({
-  repository: 'HamedGithubforwork/QuizForge-AI',
+  repository: 'hamed-vasheghani/QuizForge-AI',
   repositoryId: '1307099196',
   ownerId: '148009407',
 })

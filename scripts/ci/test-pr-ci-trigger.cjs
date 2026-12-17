@@ -326,7 +326,7 @@ test('Local Qwen diagnostic dispatch requires and records exact tool and applica
 function successfulGateInputs(overrides = {}) {
   return {
     CI_EVENT_NAME: 'pull_request',
-    CI_REPOSITORY: 'HamedGithubforwork/QuizForge-AI',
+    CI_REPOSITORY: 'hamed-vasheghani/QuizForge-AI',
     CI_REPOSITORY_ID: '1307099196',
     CI_OWNER_ID: '148009407',
     CI_REF: 'refs/pull/42/merge',
@@ -829,7 +829,8 @@ test('gate rejects invalid Git branch names while accepting refs-prefixed short 
 test('gate rejects mismatched repository identity and malformed pull-request context', () => {
   for (const override of [
     { CI_REPOSITORY: 'QuizFromNotes/QuizForge-AI' },
-    { CI_REPOSITORY: 'HamedGithubforwork/Other' },
+    { CI_REPOSITORY: 'HamedGithubforwork/QuizForge-AI' },
+    { CI_REPOSITORY: 'hamed-vasheghani/Other' },
     { CI_REPOSITORY_ID: '999999999' },
     { CI_OWNER_ID: '356387243' },
     { CI_PR_BASE_REPOSITORY_ID: '999999999' },
