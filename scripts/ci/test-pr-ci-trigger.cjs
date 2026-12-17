@@ -7,12 +7,15 @@ const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const test = require('node:test')
 const { verifyRequiredPrGate } = require('./verify-required-pr-gate.cjs')
+const {
+  readGuide, verifyPolicy, changeRule,
+  verifyGuideIndex, verifyAuthorityRules, verifyAuthorityRegressions, verifyManualRules,
+} = require('../autonomy/test/agent-guide.cjs')
 
 const repositoryRoot = path.resolve(__dirname, '../..')
 const workflowPath = path.join(repositoryRoot, '.github/workflows/ci.yml')
 const classifierPath = path.join(repositoryRoot, 'scripts/ci/classify-changed-files.sh')
 const mergeGroupValidatorPath = path.join(repositoryRoot, 'scripts/ci/validate-merge-group-commits.sh')
-const requiredGateName = 'Required PR gate'
 
 function bashExecutable() {
   return process.platform === 'win32' && fs.existsSync('C:/Program Files/Git/bin/bash.exe')
@@ -322,7 +325,7 @@ test('Local Qwen diagnostic dispatch requires and records exact tool and applica
 function successfulGateInputs(overrides = {}) {
   return {
     CI_EVENT_NAME: 'pull_request',
-    CI_REPOSITORY: 'HamedGithubforwork/QuizForge-AI',
+    CI_REPOSITORY: 'hamed-vasheghani/QuizForge-AI',
     CI_REPOSITORY_ID: '1307099196',
     CI_OWNER_ID: '148009407',
     CI_REF: 'refs/pull/42/merge',
@@ -825,7 +828,8 @@ test('gate rejects invalid Git branch names while accepting refs-prefixed short 
 test('gate rejects mismatched repository identity and malformed pull-request context', () => {
   for (const override of [
     { CI_REPOSITORY: 'QuizFromNotes/QuizForge-AI' },
-    { CI_REPOSITORY: 'HamedGithubforwork/Other' },
+    { CI_REPOSITORY: 'HamedGithubforwork/QuizForge-AI' },
+    { CI_REPOSITORY: 'hamed-vasheghani/Other' },
     { CI_REPOSITORY_ID: '999999999' },
     { CI_OWNER_ID: '356387243' },
     { CI_PR_BASE_REPOSITORY_ID: '999999999' },
@@ -875,9 +879,34 @@ test('merge-group Required PR gate rejects skipped relevant tests and policy che
   })), /must run and pass/)
 })
 
-test('Coordinator and CI assessors require actual event and check evidence', () => {
+// Documentation-only PRs can skip the autonomy job. Run the same safeguards here.
+test('Coordinator instructions link all workflow guides', verifyGuideIndex)
+test('standing policy and history rules remain scoped', verifyAuthorityRules)
+test('standing policy checks reject retroactive authority', verifyAuthorityRegressions)
+test('manual approval, concurrency and mandatory PR reviews remain enforced', verifyManualRules)
+
+test('automatic merge starts disabled and excludes the agent policy files', () => {
+  const { defaultPolicy, evaluateCandidate, hasProtectedPath } = require('../autonomy/automatic-merge-policy.cjs')
+  assert.deepEqual(evaluateCandidate({ policy: defaultPolicy() }), { eligible: false, reason: 'policy_disabled' })
+  assert.equal(hasProtectedPath(['docs/usage.md']), false)
+  for (const file of ['AGENTS.md', 'docs/autonomy/agents/merging.md']) {
+    assert.equal(hasProtectedPath(['docs/usage.md', file]), true)
+  }
+})
+
+test('Coordinator requires event filters and a completed run associated with the current PR', () => {
+  const publication = readGuide('publication')
+  const requirements = {
+    triggers: 'event, activity types, branch filters, path filters, label filters',
+    gate: 'completed GitHub Actions run, intended PR, current head SHA, current check context',
+  }
+  verifyPolicy(publication, requirements)
+  assert.throws(() => verifyPolicy(changeRule(publication, 'gate', 'any run'), requirements), /Invalid policy: gate/)
+  assert.throws(() => verifyPolicy(changeRule(publication, 'triggers', 'event'), requirements), /Invalid policy: triggers/)
+})
+
+test('CI assessors require actual event and check evidence', () => {
   const policies = [
-    ['AGENTS.md', /actual completed Actions run/i, /activity types/i, /Required PR gate/i],
     ['.codex/agents/reviewer.toml', /actual completed Actions run/i, /activity types/i, /merge context/i],
     ['.codex/agents/qa.toml', /actual completed Actions run/i, /base-branch\/path\/label filters/i, /Required PR gate association/i],
     ['.codex/agents/release-reliability-engineer.toml', /actual Actions run/i, /event and activity types/i, /downstream/i],
