@@ -4,7 +4,7 @@
 // to the automatic-merge evaluator and never grants merge authority.
 const crypto = require('node:crypto')
 
-const REPOSITORY = 'HamedGithubforwork/QuizForge-AI'
+const REPOSITORY = 'hamed-vasheghani/QuizForge-AI'
 const REPOSITORY_ID = 1307099196
 const OWNER_ID = 148009407
 const TARGET = 'main'
@@ -65,7 +65,7 @@ const TRUSTED_WORKFLOW_BLOBS = Object.freeze({
   '.github/workflows/quizforge-autonomy-bridge.yml':'2e99858a2147c06dd075a14fa1c3241d3372bc27',
   '.github/workflows/security.yml':'826c236ab211865c0b20fb4f1f64a0df3b2592ec',
   '.github/workflows/terraform-aws.yml':'c55cc313a606310ec29c7d7911950c3b0cbf39ba',
-  '.github/workflows/trusted-github-pr-verification.yml':'45a651f07672c40ba284c99c5df8487a0846d54d',
+  '.github/workflows/trusted-github-pr-verification.yml':'8cb5292ea24dd94112a8c46c34193b61d30fb4b3',
 })
 
 const TRUSTED_CODE_PATHS = Object.freeze([
@@ -446,7 +446,7 @@ async function snapshot(prNumber, read, expectedRequiredRunId) {
   const gate = checks.find(check => check.name === REQUIRED_GATE)
   if (!gate || gate.appId !== ACTIONS_APP_ID) return null
   const gateRunId = Number((checkRuns.find(check => check.id === gate.checkRunId)?.details_url ?? '').match(
-    /^https:\/\/github\.com\/HamedGithubforwork\/QuizForge-AI\/actions\/runs\/([1-9][0-9]*)\/job\/[1-9][0-9]*$/)?.[1])
+    /^https:\/\/github\.com\/hamed-vasheghani\/QuizForge-AI\/actions\/runs\/([1-9][0-9]*)\/job\/[1-9][0-9]*$/)?.[1])
   if (!Number.isSafeInteger(gateRunId)) return null
   const [run,associatedPrs] = await Promise.all([
     read(API + '/actions/runs/' + gateRunId),
