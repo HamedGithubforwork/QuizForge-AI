@@ -43,7 +43,7 @@ budget. `STOPPED` is sticky across ordinary audits. Security/correctness stops
 require explicit remediation evidence, safe-scope review, and independent
 Reviewer, QA, and Security evidence (plus AI Quality evidence for correctness)
 through the release transition. Record the stop or blocker and
-preserve the checkpoint. Do not merge unless an exact PR approval or the active standing low-risk policy authorizes that specific merge. Do not deploy, spend money, or
+preserve the checkpoint. Follow the [merge rules](merging.md) for every merge decision. Do not deploy, spend money, or
 perform destructive actions. Keep specialist concurrency at three or fewer.
 
 ## Evidence and reporting
@@ -52,7 +52,7 @@ Each cycle must retain baseline and result evidence, focused test results,
 independent Reviewer and QA assessments, quality and security assessments,
 and the benchmark interpretation. The final report must state completed,
 rejected, blocked, awaiting-approval, and actionable counts. Cite evidence and
-tests. Identify stop reasons. And give concrete restart criteria. Do not claim
+tests. Identify stop reasons and give concrete restart criteria. Do not claim
 exhaustion after one clean audit or while independent actionable work remains.
 Use the [optimization report template](../optimization-report-template.md) for the durable report
 shape. Persist `OPTIMIZATION_EXHAUSTED` only through the orchestrator's complete

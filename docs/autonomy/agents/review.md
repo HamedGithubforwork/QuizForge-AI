@@ -2,7 +2,7 @@
 
 ## Match the review to the risk
 
-For small edits, the Reviewer checks the actual diff against the request and QA independently verifies the affected output or focused check. A brief record of the checks and findings is enough when no additional reporting requirement applies. Escalate edits that alter behavior, permissions, safeguards, policy, or external effects, regardless of size.
+The Coordinator can verify a small local-only prose or formatting fix directly under the narrow exception in AGENTS.md. If it becomes a PR, the Reviewer must inspect the actual diff and QA must independently verify the output or focused check. Keep the evidence brief and apply every PR safeguard.
 
 For standard changes, inspect the affected workflow below. For high-risk changes, also verify failure containment, reversibility, and relevant specialist evidence. Document unresolved risks and block integration until the required safeguards pass.
 
@@ -20,8 +20,8 @@ Reviewer may nominate evidence-backed technical-debt tasks in directly related c
 
 | Policy | Requirement |
 | --- | --- |
-| Invocation evidence | Active collaboration-tool record, target commit SHA, completed result |
-| Checkpoint assertions alone | Insufficient |
+| Invocation evidence <!--policy:invocation--> | Active collaboration-tool record, target commit SHA, completed result |
+| Checkpoint assertions alone <!--policy:checkpoint--> | Insufficient |
 
 Reviewer and QA are independent, read-only roles. The implementer does not approve their own work. Report disagreements and unresolved findings to the user.
 

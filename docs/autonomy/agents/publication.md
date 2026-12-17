@@ -14,8 +14,8 @@ After authorized publication, track runs associated with the exact commit and th
 
 | Policy | Requirement |
 | --- | --- |
-| Trigger inspection | Event, activity types, branch filters, path filters, label filters |
-| Required PR gate evidence | Completed GitHub Actions run, intended PR, current head SHA, current check context |
+| Trigger inspection <!--policy:triggers--> | Event, activity types, branch filters, path filters, label filters |
+| Required PR gate evidence <!--policy:gate--> | Completed GitHub Actions run, intended PR, current head SHA, current check context |
 
 Before recommending a CI verification procedure, inspect the exact workflow revision GitHub will use. Record the evidence above, current base/head refs and SHAs, and downstream `workflow_run` or `pull_request_target` behavior. A base retarget emits an `edited` PR event. Do not assume it triggers CI. Never substitute `workflow_dispatch` for a PR-associated required check. After restoring or changing a stacked base, re-fetch the checks and confirm the Required PR gate remains visible and applicable. Verify the actual run and its association on GitHub. Static workflow inspection or a local policy test cannot establish execution.
 

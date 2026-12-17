@@ -1,6 +1,8 @@
-# Recovering a blocked task
+# Optimization pilot preparation and recovery
 
-## Diagnose and retry
+The two-strategy limit applies only to optimization pilot tasks. For ordinary debugging, follow the routine checks in AGENTS.md.
+
+## Diagnose and retry a pilot task
 
 Before blocking a recoverable task, ask the existing `investigator` role to
 record an allowlisted root-cause code, the original failing check, whether

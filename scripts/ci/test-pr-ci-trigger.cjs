@@ -16,7 +16,6 @@ const repositoryRoot = path.resolve(__dirname, '../..')
 const workflowPath = path.join(repositoryRoot, '.github/workflows/ci.yml')
 const classifierPath = path.join(repositoryRoot, 'scripts/ci/classify-changed-files.sh')
 const mergeGroupValidatorPath = path.join(repositoryRoot, 'scripts/ci/validate-merge-group-commits.sh')
-const requiredGateName = 'Required PR gate'
 
 function bashExecutable() {
   return process.platform === 'win32' && fs.existsSync('C:/Program Files/Git/bin/bash.exe')
@@ -886,17 +885,24 @@ test('standing policy and history rules remain scoped', verifyAuthorityRules)
 test('standing policy checks reject retroactive authority', verifyAuthorityRegressions)
 test('manual approval, concurrency and mandatory PR reviews remain enforced', verifyManualRules)
 
+test('automatic merge starts disabled and excludes the agent policy files', () => {
+  const { defaultPolicy, evaluateCandidate, hasProtectedPath } = require('../autonomy/automatic-merge-policy.cjs')
+  assert.deepEqual(evaluateCandidate({ policy: defaultPolicy() }), { eligible: false, reason: 'policy_disabled' })
+  assert.equal(hasProtectedPath(['docs/usage.md']), false)
+  for (const file of ['AGENTS.md', 'docs/autonomy/agents/merging.md']) {
+    assert.equal(hasProtectedPath(['docs/usage.md', file]), true)
+  }
+})
+
 test('Coordinator requires event filters and a completed run associated with the current PR', () => {
   const publication = readGuide('publication')
   const requirements = {
-    'Trigger inspection': 'event, activity types, branch filters, path filters, label filters',
-    [`${requiredGateName} evidence`]: 'completed GitHub Actions run, intended PR, current head SHA, current check context',
+    triggers: 'event, activity types, branch filters, path filters, label filters',
+    gate: 'completed GitHub Actions run, intended PR, current head SHA, current check context',
   }
   verifyPolicy(publication, requirements)
-  assert.throws(() => verifyPolicy(changeRule(publication, `${requiredGateName} evidence`, 'any run'), requirements),
-    /Required PR gate evidence/)
-  assert.throws(() => verifyPolicy(changeRule(publication, 'Trigger inspection', 'event'), requirements),
-    /Trigger inspection/)
+  assert.throws(() => verifyPolicy(changeRule(publication, 'gate', 'any run'), requirements), /Invalid policy: gate/)
+  assert.throws(() => verifyPolicy(changeRule(publication, 'triggers', 'event'), requirements), /Invalid policy: triggers/)
 })
 
 test('CI assessors require actual event and check evidence', () => {

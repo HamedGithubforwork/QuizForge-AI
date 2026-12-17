@@ -7,8 +7,10 @@ const path = require('node:path')
 const root = path.resolve(__dirname, '../../..')
 const instructions = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8')
 
-function visibleMarkdown(text) {
-  return text.replace(/<!--[\s\S]*?-->/g, '').replace(/^```[^\n]*[\s\S]*?^```\s*$/gm, '')
+function visibleMarkdown(text, keepIds = false) {
+  return text.replace(/<!--[\s\S]*?-->/g, comment =>
+    keepIds && /^<!--policy:[a-z-]+-->$/.test(comment) ? comment : ''
+  ).replace(/^```[^\n]*[\s\S]*?^```\s*$/gm, '')
 }
 
 function readGuide(name, index = instructions) {
@@ -18,32 +20,34 @@ function readGuide(name, index = instructions) {
   return fs.readFileSync(path.join(root, file), 'utf8')
 }
 
-// Policy tables are normative. Ignore prose, capitalization, spacing and item order.
+// IDs identify controls independently of the displayed labels and column headings.
 function verifyPolicy(markdown, requirements) {
   const normalize = text => text.trim().replace(/\s+/g, ' ').toLowerCase()
   const values = text => text.split(',').map(normalize).sort()
   const rows = new Map()
-  const lines = visibleMarkdown(markdown).split(/\r?\n/)
-  const header = lines.findIndex(line => /^\s*\|\s*Policy\s*\|\s*Requirement\s*\|\s*$/i.test(line))
-  assert.ok(header >= 0 && /^\s*\|\s*:?-+:?\s*\|\s*:?-+:?\s*\|\s*$/.test(lines[header + 1]), 'Missing policy table')
-  for (const line of lines.slice(header + 2)) {
+  const lines = visibleMarkdown(markdown, true).split(/\r?\n/)
+  const first = lines.findIndex(line => line.includes('<!--policy:'))
+  assert.ok(first >= 2 && /^\s*\|[^|]+\|[^|]+\|\s*$/.test(lines[first - 2]) &&
+    /^\s*\|\s*:?-+:?\s*\|\s*:?-+:?\s*\|\s*$/.test(lines[first - 1]), 'Missing policy table')
+  for (const line of lines.slice(first)) {
     if (!line.trim().startsWith('|')) break
-    const cells = line.trim().split('|')
-    assert.ok(cells.length === 4 && !cells[0] && !cells[3], `Invalid policy row: ${line}`)
-    const key = normalize(cells[1])
+    const match = /^\s*\|\s*([^|]+?)\s*<!--policy:([a-z-]+)-->\s*\|([^|]+)\|\s*$/.exec(line)
+    assert.ok(match && match[1].trim() && !match[1].includes('<!--'), `Invalid policy row: ${line}`)
+    const [, , key, value] = match
     assert.ok(!rows.has(key), `Duplicate policy row: ${key}`)
-    rows.set(key, values(cells[2]))
+    rows.set(key, values(value))
   }
+  assert.equal(rows.size, lines.join('\n').split('<!--policy:').length - 1, 'Policy IDs must occur once in one table')
   for (const [key, expected] of Object.entries(requirements)) {
-    assert.deepEqual(rows.get(normalize(key)), values(expected), `Invalid policy: ${key}`)
+    assert.deepEqual(rows.get(key), values(expected), `Invalid policy: ${key}`)
   }
 }
 
 // Mutate a specific field in memory, without depending on prose or row order.
 function changeRule(markdown, key, value) {
   return markdown.split('\n').map(line => {
-    const name = line.split('|')[1]?.trim()
-    return name?.toLowerCase() === key.toLowerCase() ? `| ${key} | ${value} |` : line
+    const label = line.split('|')[1]
+    return label?.includes(`<!--policy:${key}-->`) ? `|${label}| ${value} |` : line
   }).join('\n')
 }
 
@@ -58,38 +62,42 @@ function verifyGuideIndex() {
 }
 
 const standingRules = {
-  'Standing policy default': 'disabled',
-  'Standing policy scope': 'PRs created after activation only',
-  'Sourcery AI': 'optional',
-  'Refresh before each merge decision': 'live PR, CI, rulesets',
+  'standing-default': 'disabled',
+  'standing-scope': 'PRs created after activation only',
+  sourcery: 'optional',
+  refresh: 'live PR, CI, rulesets',
 }
 
 const historicalRules = {
-  'Autonomy bridge runtime': 'active session only',
-  'Checkpoint records': 'audit claims only',
-  'Refresh on each historical resume': 'pinned graph, scoped historical merge facts',
-  'Historical continuation': 'read-only, no replay of old approval',
-  'History proves user approval': 'no',
-  'History authorizes a new merge': 'no',
+  runtime: 'active session only',
+  records: 'audit claims only',
+  resume: 'pinned graph, scoped historical merge facts',
+  continuation: 'read-only, no replay of old approval',
+  proof: 'no',
+  authorize: 'no',
 }
 
 function verifyAuthorityRules() {
   verifyPolicy(readGuide('merging'), standingRules)
   verifyPolicy(readGuide('checkpoints'), historicalRules)
   verifyPolicy(readGuide('review'), {
-    'Invocation evidence': 'active collaboration-tool record, target commit SHA, completed result',
-    'Checkpoint assertions alone': 'insufficient',
+    invocation: 'active collaboration-tool record, target commit SHA, completed result',
+    checkpoint: 'insufficient',
   })
 }
 
 function verifyAuthorityRegressions() {
   const merging = readGuide('merging')
-  verifyPolicy(changeRule(merging, 'Refresh before each merge decision', 'rulesets, CI, live PR'), standingRules)
-  assert.throws(() => verifyPolicy(changeRule(merging, 'Standing policy scope', 'any PR'), standingRules),
-    /Standing policy scope/)
+  const renamed = merging.replace(/^\|[^|]+(<!--policy:refresh-->)/m, '| Recheck before deciding $1')
+  assert.notEqual(renamed, merging)
+  assert.throws(() => verifyPolicy(merging.replace('<!--policy:refresh-->', ''), standingRules))
+  assert.throws(() => verifyPolicy(merging.replace('<!--policy:refresh-->', '<!--policy:sourcery-->'), standingRules))
+  verifyPolicy(changeRule(renamed, 'refresh', 'rulesets, CI, live PR'), standingRules)
+  assert.throws(() => verifyPolicy(changeRule(merging, 'standing-scope', 'any PR'), standingRules),
+    /standing-scope/)
   const history = readGuide('checkpoints')
-  assert.throws(() => verifyPolicy(changeRule(history, 'History authorizes a new merge', 'Yes'), historicalRules),
-    /History authorizes a new merge/)
+  assert.throws(() => verifyPolicy(changeRule(history, 'authorize', 'Yes'), historicalRules),
+    /authorize/)
 }
 
 function verifyManualRules() {
@@ -99,16 +107,16 @@ function verifyManualRules() {
     assert.deepEqual([...source.matchAll(limit)].map(match => Number(match[1])), [3])
   }
   const requirements = {
-    'Default merge mode': 'Manual',
-    'Manual approval scope': 'repository, PR number, head SHA, target branch',
-    'Every PR': 'independent Reviewer, independent QA, applicable specialists, final independent Merge Manager',
-    'Automatic candidates': 'Security/Privacy',
+    mode: 'Manual',
+    approval: 'repository, PR number, head SHA, target branch',
+    reviews: 'independent Reviewer, independent QA, applicable specialists, final independent Merge Manager',
+    security: 'Security/Privacy',
   }
   const guidance = readGuide('merging')
   verifyPolicy(guidance, requirements)
-  assert.throws(() => verifyPolicy(changeRule(guidance, 'Every PR', 'independent Reviewer'), requirements), /Every PR/)
-  assert.throws(() => verifyPolicy(changeRule(guidance, 'Manual approval scope', 'repository, PR number, target branch'),
-    requirements), /Manual approval scope/)
+  assert.throws(() => verifyPolicy(changeRule(guidance, 'reviews', 'independent Reviewer'), requirements), /reviews/)
+  assert.throws(() => verifyPolicy(changeRule(guidance, 'approval', 'repository, PR number, target branch'),
+    requirements), /approval/)
 }
 
 module.exports = {
