@@ -55,6 +55,8 @@ Real-provider Google new-account/linking/history tests were manually confirmed i
 
 ### Manual workflow restrictions
 
+The [one-time Google activation](../.github/workflows/production-google-activation.yml) was scoped to the Google-disabled backend at `9c465b6d` (application `77a060cc`, build `27b4d377`). The [release selection](../scripts/production/lightsail/auth-release-selection.json) records `google-enabled-release` for `730027a5`. Manual activation therefore fails local validation before production access. These pins describe reviewed releases only. Current provider status requires a separately authorized [read-only OAuth readiness check](../.github/workflows/production-google-oauth-readiness.yml).
+
 For the three workflows below, matching pull requests and pushes run validation only. Each privileged job requires successful validation and a first-attempt manual dispatch from `main` in `hamed-vasheghani/QuizForge-AI` (repository ID `1307099196`). The required `confirmation` string identifies the operation. Separate authorization and all existing safeguards still apply.
 
 | Workflow | Required `confirmation` | Effect |

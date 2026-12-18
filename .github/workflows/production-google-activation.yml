@@ -3,6 +3,8 @@ name: Production Google sign-in guarded activation
   pull_request:
     paths:
     - .github/workflows/production-google-activation.yml
+    - scripts/production/lightsail/auth-release-selection.json
+    - scripts/production/lightsail/release-lock.json
     - scripts/production/lightsail/google_activation.py
     - scripts/production/lightsail/test_google_activation.py
   workflow_dispatch:
@@ -28,6 +30,9 @@ jobs:
     - name: Test fail-closed Google-only plan
       run: |-
         python -m unittest scripts.production.lightsail.test_google_plan_guard scripts.production.lightsail.test_package_recovery scripts.production.lightsail.test_google_activation -v
+    - name: Require the reviewed Google-disabled backend before requesting production access
+      if: github.event_name == 'workflow_dispatch'
+      run: python -m scripts.production.lightsail.google_activation eligibility
   activate:
     name: Activate reviewed production Google provider after backend verification
     needs: validate
