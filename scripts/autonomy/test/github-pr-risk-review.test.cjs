@@ -11,7 +11,7 @@ const {
 } = require('../github-pr-risk-review.cjs')
 const { runTrustedGithubVerifier } = require('../run-trusted-github-verifier.cjs')
 
-const repoRoot = 'https://api.github.com/repos/HamedGithubforwork/QuizForge-AI'
+const repoRoot = 'https://api.github.com/repos/hamed-vasheghani/QuizForge-AI'
 const repositoryId = 1307099196
 const ownerId = 148009407
 const prNumber = 42
@@ -30,24 +30,24 @@ function fixture(changes = [{filename:'docs/feature.md',status:'added',sha:'c'.r
     body:'',author_association:'OWNER',user:{id:8,login:'reviewer',type:'User'}}]
   let comments = []
   let checkRuns = [{id:gateCheckId,name:'Required PR gate',head_sha:head,status:'completed',
-    conclusion:'success',app:{id:15368},details_url:`https://github.com/HamedGithubforwork/QuizForge-AI/actions/runs/${gateRunId}/job/22`}]
+    conclusion:'success',app:{id:15368},details_url:`https://github.com/hamed-vasheghani/QuizForge-AI/actions/runs/${gateRunId}/job/22`}]
   // GitHub REST can omit pull_requests on an otherwise valid workflow run.
   let run = {id:gateRunId,workflow_id:330113334,path:'.github/workflows/ci.yml',event:'pull_request',
     head_sha:head,status:'completed',conclusion:'success',repository:{id:repositoryId},pull_requests:[]}
-  let ruleset = {id:21886458,source_type:'Repository',source:'HamedGithubforwork/QuizForge-AI',
+  let ruleset = {id:21886458,source_type:'Repository',source:'hamed-vasheghani/QuizForge-AI',
     target:'branch',enforcement:'active',bypass_actors:[],
     conditions:{ref_name:{include:['~DEFAULT_BRANCH'],exclude:[]}},
     rules:[{type:'pull_request',parameters:{required_approving_review_count:1,required_reviewers:[]}},
       {type:'required_status_checks',parameters:{strict_required_status_checks_policy:true,
         required_status_checks:[{context:'Required PR gate',integration_id:15368}]}}]}
   const activeRulesetSummary = [{id:21886458,name:'Protect main',target:'branch',source_type:'Repository',
-    source:'HamedGithubforwork/QuizForge-AI',enforcement:'active'}]
+    source:'hamed-vasheghani/QuizForge-AI',enforcement:'active'}]
   const effectiveRules = [
-    {type:'deletion',ruleset_id:21886458,ruleset_source_type:'Repository',ruleset_source:'HamedGithubforwork/QuizForge-AI'},
-    {type:'non_fast_forward',ruleset_id:21886458,ruleset_source_type:'Repository',ruleset_source:'HamedGithubforwork/QuizForge-AI'},
-    {type:'pull_request',ruleset_id:21886458,ruleset_source_type:'Repository',ruleset_source:'HamedGithubforwork/QuizForge-AI',
+    {type:'deletion',ruleset_id:21886458,ruleset_source_type:'Repository',ruleset_source:'hamed-vasheghani/QuizForge-AI'},
+    {type:'non_fast_forward',ruleset_id:21886458,ruleset_source_type:'Repository',ruleset_source:'hamed-vasheghani/QuizForge-AI'},
+    {type:'pull_request',ruleset_id:21886458,ruleset_source_type:'Repository',ruleset_source:'hamed-vasheghani/QuizForge-AI',
       parameters:{required_approving_review_count:1,required_reviewers:[]}},
-    {type:'required_status_checks',ruleset_id:21886458,ruleset_source_type:'Repository',ruleset_source:'HamedGithubforwork/QuizForge-AI',
+    {type:'required_status_checks',ruleset_id:21886458,ruleset_source_type:'Repository',ruleset_source:'hamed-vasheghani/QuizForge-AI',
       parameters:{strict_required_status_checks_policy:true,
         required_status_checks:[{context:'Required PR gate',integration_id:15368}]}},
   ]
@@ -57,9 +57,9 @@ function fixture(changes = [{filename:'docs/feature.md',status:'added',sha:'c'.r
 
   function route(url) {
     const parsed = new URL(url)
-    const path = parsed.pathname.replace('/repos/HamedGithubforwork/QuizForge-AI','')
+    const path = parsed.pathname.replace('/repos/hamed-vasheghani/QuizForge-AI','')
     const page = Number(parsed.searchParams.get('page') ?? '1')
-    if (path === '') return {id:repositoryId,owner:{id:ownerId},full_name:'HamedGithubforwork/QuizForge-AI',
+    if (path === '') return {id:repositoryId,owner:{id:ownerId},full_name:'hamed-vasheghani/QuizForge-AI',
       default_branch:'main',allow_auto_merge:false}
     if (path === `/pulls/${prNumber}`) return {number:prNumber,state:'open',draft:false,merged:false,
       mergeable:true,mergeable_state:'clean',
@@ -195,14 +195,14 @@ test('empty Actions run pull_requests is reconciled using the authenticated comm
   assert.equal(data.getRun().pull_requests.length,0)
   assert.equal(result.status,'OBSERVATION_ONLY')
   assert.equal(result.mergeAuthorized,false)
-  assert.equal(data.calls.get(`/repos/HamedGithubforwork/QuizForge-AI/commits/${head}/pulls?per_page=100&page=1`),2)
+  assert.equal(data.calls.get(`/repos/hamed-vasheghani/QuizForge-AI/commits/${head}/pulls?per_page=100&page=1`),2)
 })
 
 test('contradictory commit-to-PR association or run association fails closed', async t => {
   await t.test('no matching PR association', async () => {
     const data = fixture()
     const result = await inspectWithRead(async url => {
-      if (new URL(url).pathname === `/repos/HamedGithubforwork/QuizForge-AI/commits/${head}/pulls`) return []
+      if (new URL(url).pathname === `/repos/hamed-vasheghani/QuizForge-AI/commits/${head}/pulls`) return []
       return data.read(url)
     })
     assert.equal(result.status,'UNVERIFIED')
@@ -236,7 +236,7 @@ test('trusted workflow_run entry point binds the event to a default-branch check
   const event = {workflow_run:{id:gateRunId,workflow_id:330113334,event:'pull_request',head_sha:head,
     repository:{id:repositoryId},head_repository:{id:repositoryId}}}
   fs.writeFileSync(eventPath,JSON.stringify(event))
-  const env = {GITHUB_EVENT_NAME:'workflow_run',GITHUB_REPOSITORY:'HamedGithubforwork/QuizForge-AI',
+  const env = {GITHUB_EVENT_NAME:'workflow_run',GITHUB_REPOSITORY:'hamed-vasheghani/QuizForge-AI',
     GITHUB_REF:'refs/heads/main',GITHUB_SHA:checkedOutSha,GITHUB_EVENT_PATH:eventPath}
   const previousFetch = global.fetch
   const data = fixture()
@@ -264,11 +264,13 @@ test('trusted workflow_run entry point binds the event to a default-branch check
       assert.equal(missing.mergeAuthorized,false)
       assert.equal(missing.reason,'authentication_context_missing')
     })
-    await t.test('non-default ref and changed checkout SHA are rejected before API access', async () => {
+    await t.test('old namespace, non-default ref and changed checkout SHA are rejected before API access', async () => {
       const oldFetch = global.fetch
       let calls = 0
       global.fetch = async () => { calls += 1; throw new Error('must not make API request') }
       try {
+        assert.equal((await runVerifierWithEnvironment({...env,GITHUB_REPOSITORY:'HamedGithubforwork/QuizForge-AI'},testToken)).reason,
+          'trusted_default_branch_context_invalid')
         assert.equal((await runVerifierWithEnvironment({...env,GITHUB_REF:'refs/heads/topic'},testToken)).reason,
           'trusted_default_branch_context_invalid')
         assert.equal((await runVerifierWithEnvironment({...env,GITHUB_SHA:'f'.repeat(40)},testToken)).reason,
@@ -303,6 +305,7 @@ test('privileged workflow is main-revision-only, read-only, and never executes P
   assert.match(workflow,/ref: \$\{\{ github\.sha \}\}/)
   assert.match(workflow,/persist-credentials: false/)
   assert.match(workflow,/uses: actions\/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510/)
+  assert.match(workflow,/^\s*owner:\s*hamed-vasheghani\s*$/m)
   assert.match(workflow,/client-id:\s*\$\{\{\s*vars\.QUIZFORGE_VERIFIER_APP_CLIENT_ID\s*\}\}/)
   assert.match(workflow,/if:\s*\$\{\{\s*vars\.QUIZFORGE_VERIFIER_APP_CLIENT_ID != ''\s*\}\}/)
   assert.match(workflow,/^\s*private-key:\s*\$\{\{\s*secrets\.QUIZFORGE_VERIFIER_APP_PRIVATE_KEY\s*\}\}\s*$/m)
@@ -360,13 +363,13 @@ test('workflow_run live verifier is scoped to the successful PR Required PR gate
     const differentRunId = gateRunId + 1
     data.setChecks([{
       ...data.getCheck(),
-      details_url:`https://github.com/HamedGithubforwork/QuizForge-AI/actions/runs/${differentRunId}/job/22`,
+      details_url:`https://github.com/hamed-vasheghani/QuizForge-AI/actions/runs/${differentRunId}/job/22`,
     }])
     // The requested workflow_run remains valid. The gate points to a different
     // otherwise valid run; only the exact trigger-to-gate binding should reject it.
     const result = await inspectWorkflowWithRead(async url => {
       const parsed = new URL(url)
-      if (parsed.pathname === `/repos/HamedGithubforwork/QuizForge-AI/actions/runs/${differentRunId}`) {
+      if (parsed.pathname === `/repos/hamed-vasheghani/QuizForge-AI/actions/runs/${differentRunId}`) {
         return {...data.getRun(),id:differentRunId}
       }
       return data.read(url)
@@ -547,6 +550,10 @@ test('spoofed, stale, or requested-changes reviews fail closed', async t => {
 test('forged check issuer, failed check, and mismatched workflow run are rejected', async t => {
   const cases = [
     ['wrong app', data => { data.setChecks([{...data.getCheck(),app:{id:1}}]) }],
+    ['old owner in check URL', data => {
+      const check = data.getCheck()
+      data.setChecks([{...check,details_url:check.details_url.replace('hamed-vasheghani','HamedGithubforwork')}])
+    }],
     ['missing check identity', data => { const item = data.getCheck(); delete item.id; data.setChecks([item]) }],
     ['failed check', data => { data.setChecks([{...data.getCheck(),conclusion:'failure'}]) }],
     ['wrong event', data => { data.setRun({...data.getRun(),event:'workflow_dispatch'}) }],
@@ -568,7 +575,7 @@ test('forged check issuer, failed check, and mismatched workflow run are rejecte
     data.setChecks(Array.from({length:101},(_,index) => ({id:2000 + index,name:'optional-' + index,
       head_sha:head,status:'completed',conclusion:'success',app:{id:15368}})))
     data.setChecks([{id:gateCheckId,name:'Required PR gate',head_sha:head,status:'completed',
-      conclusion:'success',app:{id:15368},details_url:`https://github.com/HamedGithubforwork/QuizForge-AI/actions/runs/${gateRunId}/job/22`},
+      conclusion:'success',app:{id:15368},details_url:`https://github.com/hamed-vasheghani/QuizForge-AI/actions/runs/${gateRunId}/job/22`},
       ...Array.from({length:100},(_,index) => ({id:2000 + index,name:'optional-' + index,
         head_sha:head,status:'completed',conclusion:'success',app:{id:15368}}))])
     const result = await inspectWithRead(async url => {
@@ -653,8 +660,8 @@ test('incomplete effective protection evidence fails closed', async t => {
     const data = fixture()
     const result = await inspectWithRead(async url => {
       if (new URL(url).pathname.endsWith('/rulesets')) return [
-        {id:21886458,target:'branch',source_type:'Repository',source:'HamedGithubforwork/QuizForge-AI',enforcement:'active'},
-        {id:88,target:'branch',source_type:'Organization',source:'HamedGithubforwork',enforcement:'active'},
+        {id:21886458,target:'branch',source_type:'Repository',source:'hamed-vasheghani/QuizForge-AI',enforcement:'active'},
+        {id:88,target:'branch',source_type:'Organization',source:'hamed-vasheghani',enforcement:'active'},
       ]
       return data.read(url)
     })

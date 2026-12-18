@@ -41,7 +41,7 @@ jobs:
         with:
           client-id: ${{ vars.QUIZFORGE_VERIFIER_APP_CLIENT_ID }}
           private-key: ${{ secrets.QUIZFORGE_VERIFIER_APP_PRIVATE_KEY }}
-          owner: HamedGithubforwork
+          owner: hamed-vasheghani
           repositories: QuizForge-AI
           skip-token-revoke: false
           permission-actions: read

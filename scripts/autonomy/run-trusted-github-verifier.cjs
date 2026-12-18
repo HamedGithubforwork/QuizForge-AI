@@ -7,7 +7,7 @@ const fs = require('node:fs')
 const { execFileSync } = require('node:child_process')
 const { inspectGithubWorkflowRunRiskReview } = require('./github-pr-risk-review.cjs')
 
-const REPOSITORY = 'HamedGithubforwork/QuizForge-AI'
+const REPOSITORY = 'hamed-vasheghani/QuizForge-AI'
 const REPOSITORY_ID = 1307099196
 const CI_WORKFLOW_ID = 330113334
 const SHA = /^[a-f0-9]{40}$/
