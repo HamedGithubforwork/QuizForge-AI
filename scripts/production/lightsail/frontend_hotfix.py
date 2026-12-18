@@ -49,6 +49,8 @@ live=/opt/quizforge/frontend
 stage="/opt/quizforge/.frontend-hotfix-$expected"
 backup="/opt/quizforge/.frontend-rollback-$expected"
 swap_started=0
+candidate_started=0
+original_target=
 
 absent() {
   [ ! -e "$1" ] && [ ! -L "$1" ]
@@ -58,10 +60,23 @@ same_directory() {
   [ -d "$1" ] && [ ! -L "$1" ] && [ "$(stat -c '%d:%i' -- "$1")" = "$2" ]
 }
 
+same_entry() {
+  if [ "$2" = "$original_id" ] && [ -n "$original_target" ]; then
+    # Check both the promoted link itself and its original canonical target.
+    [ -L "$1" ] && [ "$(stat -c '%d:%i' -- "$1")" = "$original_id" ] &&
+      [ "$(readlink -- "$1")" = "$original_target" ] &&
+      [ "$(readlink -e -- "$1")" = "$original_target" ] &&
+      same_directory "$original_target" "$target_id" &&
+      [ "$(readlink -e -- "/opt/quizforge/current")" = "$release" ]
+  else
+    same_directory "$1" "$2"
+  fi
+}
+
 move_directory() {
   # Never nest or overwrite a directory if another process claimed the target.
-  same_directory "$1" "$3" && absent "$2" &&
-    mv -nT -- "$1" "$2" && absent "$1" && same_directory "$2" "$3"
+  same_entry "$1" "$3" && absent "$2" &&
+    mv -nT -- "$1" "$2" && absent "$1" && same_entry "$2" "$3"
 }
 
 case "$expected" in *[!0-9a-f]*|'') exit 31;; esac
@@ -76,9 +91,21 @@ test -f /etc/quizforge/database-initialized
 systemctl is-active --quiet quizforge.service
 systemctl is-enabled --quiet quizforge.service
 test -d "$live"
-test ! -L "$live"
-test -s "$live/index.html"
 original_id="$(stat -c '%d:%i' -- "$live")"
+if [ -L "$live" ]; then
+  # Promotion links both paths to the same release. Never move the snapshot.
+  test -L "/opt/quizforge/current"
+  release="$(readlink -e -- "/opt/quizforge/current")"
+  sha="${release##*/}"
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+  test "$release" = "/opt/quizforge/releases/$sha"
+  test "$(readlink -- "/opt/quizforge/current")" = "$release"
+  original_target="/opt/quizforge/frontends/$sha"
+  target_id="$(stat -c '%d:%i' -- "$original_target")"
+  same_entry "$live" "$original_id"
+fi
+test ! -L "$live/index.html"
+test -s "$live/index.html"
 absent "$backup"
 mkdir -m 0755 -- "$stage"
 stage_id="$(stat -c '%d:%i' -- "$stage")"
@@ -95,8 +122,8 @@ restart_web() {
 
 restore_frontend() {
   # Failure of the first move may have left the original in place.
-  same_directory "$live" "$original_id" && return 0
-  same_directory "$backup" "$original_id" || return 1
+  same_entry "$live" "$original_id" && return 0
+  same_entry "$backup" "$original_id" || return 1
   if ! absent "$live"; then
     move_directory "$live" "$stage" "$stage_id" || return 1
   fi
@@ -109,11 +136,16 @@ cleanup() {
   if [ "$status" -ne 0 ] && [ "$swap_started" -eq 1 ]; then
     restore_frontend || status=71
   fi
-  if same_directory "$stage" "$stage_id"; then
+  # A failed rollback may leave Caddy serving the candidate via a bind mount.
+  if { [ "$status" -ne 71 ] || [ "$candidate_started" -eq 0 ]; } && same_directory "$stage" "$stage_id"; then
     rm -rf -- "$stage" || { [ "$status" -ne 0 ] || status=1; }
   fi
-  if [ "$status" -eq 0 ] && same_directory "$backup" "$original_id"; then
-    rm -rf -- "$backup"
+  if [ "$status" -eq 0 ] && same_entry "$backup" "$original_id"; then
+    if [ -L "$backup" ]; then
+      unlink -- "$backup"
+    else
+      rm -rf -- "$backup"
+    fi
   fi
   if [ "$(stat -c '%d:%i' -- "$archive")" = "$archive_id" ]; then
     rm -f -- "$archive" || { [ "$status" -ne 0 ] || status=1; }
@@ -177,6 +209,7 @@ find "$stage" -type f -exec chmod 0644 {} +
 swap_started=1
 move_directory "$live" "$backup" "$original_id"
 move_directory "$stage" "$live" "$stage_id"
+candidate_started=1
 restart_web
 
 https_ready=0

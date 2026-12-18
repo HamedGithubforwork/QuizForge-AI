@@ -42,11 +42,15 @@ class FrontendSwapTests(unittest.TestCase):
     systemctl() { :; }
     chown() { :; }
     sleep() { :; }
-    curl() { :; }
+    curl() { [ "$fault" != https-rollback ]; }
     docker() {
       if [ "$1" = compose ]; then
         cat "$live/index.html" >> restarted
         [ "$fault" != restart ] || return 1
+        if [ "$fault" = https-rollback ]; then
+          same_directory "$live" "$stage_id" || return 1
+          stat -c '%d:%i' -- "$live" > mounted
+        fi
         if [ "$fault" = candidate-start ] && same_directory "$live" "$stage_id"; then
           return 1
         fi
@@ -55,7 +59,8 @@ class FrontendSwapTests(unittest.TestCase):
       fi
     }
     mv() {
-      if [ "$3" = "$stage" ] && [ "$fault" != success ] && [ "$fault" != candidate-start ]; then
+      if [ "$3" = "$stage" ] && [ "$fault" != success ] &&
+          [ "$fault" != candidate-start ] && [ "$fault" != https-rollback ]; then
         if [ "$fault" = conflict ]; then
           mkdir "$live"
           echo unrelated > "$live/index.html"
@@ -73,7 +78,7 @@ class FrontendSwapTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         self.live = self.root / "frontend"
         self.live.mkdir()
         (self.live / "index.html").write_text("original\n")
@@ -89,8 +94,21 @@ class FrontendSwapTests(unittest.TestCase):
         with tarfile.open(self.root / "candidate.tar.gz", "w:gz") as archive:
             archive.add(candidate, arcname="index.html")
 
+    def promoted_layout(self):
+        sha = "a" * 40
+        release = self.root / "releases" / sha
+        release.parent.mkdir()
+        current = self.root / "current"
+        current.rename(release)
+        current.symlink_to(release)
+        snapshot = self.root / "frontends" / sha
+        snapshot.parent.mkdir()
+        self.live.rename(snapshot)
+        self.live.symlink_to(snapshot)
+        return snapshot
+
     def apply(self, fault, expected_code):
-        script = REMOTE_APPLY.replace("/opt/quizforge/", "./").replace("/etc/quizforge/", "./")
+        script = REMOTE_APPLY.replace("/opt/quizforge/", "$PWD/").replace("/etc/quizforge/", "./")
         self.assertNotIn("/opt/", script)
         self.assertNotIn("/etc/", script)
         result = subprocess.run(
@@ -100,7 +118,51 @@ class FrontendSwapTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, expected_code, result.stderr)
         self.assertEqual("QF_RESULT=" in result.stdout, expected_code == 0)
-        self.assertFalse((self.root / f".frontend-hotfix-{self.tree}").exists())
+        stage = self.root / f".frontend-hotfix-{self.tree}"
+        if fault == "https-rollback":
+            mounted = (self.root / "mounted").read_text().strip()
+            self.assertEqual(f"{stage.stat().st_dev}:{stage.stat().st_ino}", mounted)
+            self.assertEqual((stage / "index.html").read_bytes(), (self.root / "index.html").read_bytes())
+        else:
+            self.assertFalse(stage.exists())
+
+    def test_promoted_link_becomes_directory_without_mutating_snapshot(self):
+        snapshot = self.promoted_layout()
+        self.apply("success", 0)
+        self.assertFalse(self.live.is_symlink())
+        self.assertEqual((self.live / "index.html").read_bytes(), (self.root / "index.html").read_bytes())
+        self.assertEqual((snapshot / "index.html").read_text(), "original\n")
+        self.assertFalse(self.backup.is_symlink())
+
+    def test_failure_restores_exact_promoted_link(self):
+        snapshot = self.promoted_layout()
+        inode = self.live.lstat().st_ino
+        self.apply("second-move", 42)
+        self.assertEqual(self.live.lstat().st_ino, inode)
+        self.assertEqual(self.live.readlink(), snapshot)
+        self.assertEqual((snapshot / "index.html").read_text(), "original\n")
+        self.assertEqual((self.root / "restarted").read_text(), "original\n")
+
+    def test_invalid_promoted_links_are_rejected_before_swap(self):
+        snapshot = self.promoted_layout()
+        unrelated = self.root / "frontends" / ("b" * 40)
+        unrelated.mkdir()
+        (unrelated / "index.html").write_text("unrelated\n")
+        for target in (unrelated, self.root / "missing", snapshot.relative_to(self.root)):
+            with self.subTest(target=target):
+                self.live.unlink()
+                self.live.symlink_to(target)
+                self.apply("success", 1)
+                self.assertEqual(self.live.readlink(), target)
+                self.assertFalse((self.root / "restarted").exists())
+                self.assertEqual((unrelated / "index.html").read_text(), "unrelated\n")
+
+    def test_failed_https_and_rollback_restart_preserve_mounted_candidate(self):
+        snapshot = self.promoted_layout()
+        self.apply("https-rollback", 71)
+        self.assertEqual(self.live.readlink(), snapshot)
+        self.assertEqual((self.root / "restarted").read_text(),
+                         (self.root / "index.html").read_text() + "original\n")
 
     def test_second_move_failure_restores_original_before_restart(self):
         self.apply("second-move", 42)
