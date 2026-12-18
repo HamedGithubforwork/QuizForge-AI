@@ -30,6 +30,68 @@ test('every tracked workflow matches the independently reviewed inventory', () =
     'Review workflow additions, removals and edits before updating the trusted inventory')
 })
 
+// The CI policy job runs on every PR, including edits to a single cloud workflow.
+for (const [workflow, job, confirmation] of [
+  ['production-google-incident', 'production-readonly'],
+  ['production-google-oauth-readiness', 'production-readonly'],
+  ['aws-backup-activation', 'backup'],
+  ['aws-backup-activation-cloud', 'backup'],
+  ['cognito-sms-activation', 'operate'],
+  ['lightsail-app-stage', 'stage'],
+  ['lightsail-backup-timer-activation', 'activate'],
+  ['lightsail-database-migrations', 'migrate'],
+  ['lightsail-frontend-hotfix', 'deploy'],
+  ['lightsail-manual-control', 'control'],
+  ['lightsail-production-quiz-e2e', 'production-e2e'],
+  ['lightsail-ssh-host-trust-probe', 'probe'],
+  ['lightsail-study-notifier-activation', 'activate'],
+  ['production-google-activation', 'activate'],
+  ['lightsail-cognito-hosted-ui-style', 'apply', 'apply-cognito-style'],
+  ['lightsail-release-candidate-build', 'build-release', 'publish-release-candidate'],
+  ['production-google-terraform-plan', 'protected-plan', 'plan-google-terraform'],
+]) {
+  test(`trusted cloud dispatch before credentials in ${workflow}`, () => {
+    const source = fs.readFileSync(path.join(path.dirname(workflowPath), workflow + '.yml'), 'utf8')
+      .replace(/\r\n/g, '\n')
+    const sections = source.split(`\n  ${job}:\n`)
+    assert.equal(sections.length, 2, 'expected a single privileged job')
+    const [header, section] = sections
+    assert.doesNotMatch(header, /id-token:\s*write/)
+    assert.match(section, /^      id-token: write$/m)
+    assert.doesNotMatch(section, /^  \S/m, 'review any additional jobs after the privileged job')
+
+    const expected = [
+      "github.event_name == 'workflow_dispatch'",
+      "github.ref == 'refs/heads/main'",
+      "github.repository == 'hamed-vasheghani/QuizForge-AI'",
+      "github.repository_id == '1307099196'",
+      'github.run_attempt == 1',
+    ]
+    if (workflow === 'aws-backup-activation-cloud') {
+      assert.match(header, /^  workflow_call:$/m)
+      expected.push("github.workflow_ref == 'hamed-vasheghani/QuizForge-AI/.github/workflows/aws-backup-activation.yml@refs/heads/main'")
+    } else {
+      assert.match(header, /^  workflow_dispatch:$/m)
+      assert.match(section, /^    needs: validate\n    if: >-$/m)
+    }
+    if (workflow === 'lightsail-manual-control') {
+      assert.match(header, /^        default: select-operation$/m)
+      expected.push("(inputs.operation == 'stop' || inputs.operation == 'start')")
+    }
+    if (confirmation) {
+      assert.match(header, /^  push:$/m)
+      const inputs = header.split('  workflow_dispatch:\n')[1].split('\npermissions:')[0]
+      assert.match(inputs, /^    inputs:\n      confirmation:$/m)
+      assert.match(inputs, /^        required: true$/m)
+      assert.match(inputs, /^        type: string$/m)
+      assert.doesNotMatch(inputs, /default:/)
+      expected.push(`inputs.confirmation == '${confirmation}'`)
+    }
+    const gates = [...section.matchAll(/^    if: >-\n((?:      .+\n)+)/gm)]
+    assert.deepEqual(gates.map(match => match[1].trim().replace(/\s+/g, ' ')), [expected.join(' && ')])
+  })
+}
+
 function bashExecutable() {
   return process.platform === 'win32' && fs.existsSync('C:/Program Files/Git/bin/bash.exe')
     ? 'C:/Program Files/Git/bin/bash.exe'
