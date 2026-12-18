@@ -37,6 +37,7 @@ for (const [workflow, job, confirmation] of [
   ['aws-backup-activation', 'backup'],
   ['aws-backup-activation-cloud', 'backup'],
   ['cognito-sms-activation', 'operate'],
+  ['desktop-native-client-registration', 'register', 'register-reviewed-desktop-client'],
   ['lightsail-app-stage', 'stage'],
   ['lightsail-backup-timer-activation', 'activate'],
   ['lightsail-database-migrations', 'migrate'],
@@ -79,7 +80,16 @@ for (const [workflow, job, confirmation] of [
       expected.push("(inputs.operation == 'stop' || inputs.operation == 'start')")
     }
     if (confirmation) {
-      assert.match(header, /^  push:$/m)
+      if (workflow === 'desktop-native-client-registration') {
+        assert.doesNotMatch(header, /^  push:$/m)
+        assert.match(header, /^      - scripts\/production\/lightsail\/manual_dispatch\.py$/m)
+        const beforeAws = section.split('uses: aws-actions/configure-aws-credentials')[0]
+        assert.ok(beforeAws.length < section.length, 'expected the registration AWS sessions')
+        assert.match(beforeAws, /^          require_registration_context\(\)$/m)
+        assert.equal((section.match(/^          REGISTRATION_CONFIRMATION: \$\{\{ inputs\.confirmation \}\}$/gm) || []).length, 2)
+      } else {
+        assert.match(header, /^  push:$/m)
+      }
       const inputs = header.split('  workflow_dispatch:\n')[1].split('\npermissions:')[0]
       assert.match(inputs, /^    inputs:\n      confirmation:$/m)
       assert.match(inputs, /^        required: true$/m)
@@ -91,6 +101,36 @@ for (const [workflow, job, confirmation] of [
     assert.deepEqual(gates.map(match => match[1].trim().replace(/\s+/g, ' ')), [expected.join(' && ')])
   })
 }
+
+test('AI canary restricts provider key access and paid calls to explicit trusted dispatch', () => {
+  const source = fs.readFileSync(path.join(path.dirname(workflowPath), 'ai-live-canary.yml'), 'utf8')
+    .replace(/\r\n/g, '\n')
+  assert.match(source, /^  push:$/m)
+  assert.match(source, /^  workflow_dispatch:\n    inputs:\n      run_live:\n        description: .+\n        type: boolean\n        required: true\n        default: false$/m)
+  assert.doesNotMatch(source, /head_commit|commits\[|github\.event\.commits|approved single AI canary/i)
+  const steps = source.split(/^      - /m)
+  const simulation = steps.filter(step => step.includes('ai_canary.py --simulate'))
+  assert.equal(simulation.length, 1)
+  assert.doesNotMatch(simulation[0], /OPENAI_API_KEY|^        if:/m)
+  const privileged = steps.filter(step => /\bsecrets\b/i.test(step))
+  assert.equal(privileged.length, 2)
+  assert.equal((source.match(/\bsecrets\b/gi) || []).length, 2)
+  assert.match(privileged[0], /if \[ -z "\$OPENAI_API_KEY" \]/)
+  assert.match(privileged[1], /ai_canary\.py --application .*\/live\.json"/)
+  const expected = [
+    "github.event_name == 'workflow_dispatch'",
+    "github.ref == 'refs/heads/main'",
+    "github.repository == 'hamed-vasheghani/QuizForge-AI'",
+    "github.repository_id == '1307099196'",
+    'github.run_attempt == 1',
+    'inputs.run_live == true',
+  ]
+  for (const step of privileged) {
+    const gate = step.match(/^name: .+\n        if: >-\n((?:          .+\n)+)        env:\n          OPENAI_API_KEY: \$\{\{ secrets\.OPENAI_API_KEY \}\}\n        run:/)
+    assert.ok(gate, 'the key must be step-scoped behind an explicit condition')
+    assert.equal(gate[1].trim().replace(/\s+/g, ' '), expected.join(' && '))
+  }
+})
 
 function bashExecutable() {
   return process.platform === 'win32' && fs.existsSync('C:/Program Files/Git/bin/bash.exe')
