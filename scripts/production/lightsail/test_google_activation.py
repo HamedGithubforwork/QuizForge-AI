@@ -10,7 +10,7 @@ class GoogleActivationTests(unittest.TestCase):
         now = datetime(2026, 10, 13, tzinfo=timezone.utc)
         metadata = {"updated_at": now.isoformat(), "event": "workflow_dispatch", "path": WORKFLOW,
                     "head_branch": "main", "status": "completed", "conclusion": "success",
-                    "repository": {"full_name": "HamedGithubforwork/QuizForge-AI"}}
+                    "run_attempt": 1, "repository": {"full_name": "hamed-vasheghani/QuizForge-AI", "id": 1307099196}}
         lock = {"application_candidate_sha": APPLICATION, "release_sha": "a" * 40, "ai_enabled": False}
         report = {"inspection_only": True, "preflight_verified": True, "observed_current_release_sha": "a" * 40,
                   "release_sha": "a" * 40, "release_switched": False, "frontend_switched": False,
@@ -21,6 +21,10 @@ class GoogleActivationTests(unittest.TestCase):
     def test_fresh_exact_backend_required(self):
         self.assertTrue(verify_preflight(*self.fixture())["backend_release_verified"])
         for index, key, value in [(0, "event", "pull_request"), (0, "head_branch", "unreviewed"),
+                                  (0, "run_attempt", 2),
+                                  (0, "repository", {"full_name": "HamedGithubforwork/QuizForge-AI", "id": 1307099196}),
+                                  (0, "repository", {"full_name": "hamed-vasheghani/QuizForge-AI", "id": 1307099197}),
+                                  (0, "repository", {"full_name": "hamed-vasheghani/QuizForge-AI"}),
                                   (0, "path", "other.yml"), (0, "conclusion", "failure"),
                                   (1, "observed_current_release_sha", "b" * 40),
                                   (1, "preflight_verified", False), (1, "inspection_only", False),
@@ -66,6 +70,7 @@ class GoogleActivationTests(unittest.TestCase):
     def test_workflow_requires_live_backend_and_exact_scope_before_apply(self):
         workflow = (Path(__file__).parents[3] / ".github/workflows/production-google-activation.yml").read_text()
         self.assertIn("backend_preflight_run_id", workflow)
+        self.assertIn("https://api.github.com/repos/hamed-vasheghani/QuizForge-AI/actions/runs/", workflow)
         self.assertIn("quizforge-permanent-existing-release-promotion", workflow)
         self.assertLess(workflow.index("google_activation preflight"), workflow.index("apply -input=false"))
         self.assertLess(workflow.index('google_plan_guard "$RUNNER_TEMP/terraform-plan.json"'),

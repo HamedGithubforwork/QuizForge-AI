@@ -21,7 +21,9 @@ def verify_preflight(metadata, report, lock, now=None):
     if (metadata.get("event") != "workflow_dispatch"
             or metadata.get("path") != WORKFLOW or metadata.get("head_branch") != "main"
             or metadata.get("status") != "completed" or metadata.get("conclusion") != "success"
-            or metadata.get("repository", {}).get("full_name") != "HamedGithubforwork/QuizForge-AI"
+            or metadata.get("repository", {}).get("full_name") != "hamed-vasheghani/QuizForge-AI"
+            or metadata.get("repository", {}).get("id") != 1307099196
+            or metadata.get("run_attempt") != 1
             or not -120 <= age <= 900):
         raise ValueError("Untrusted or stale backend inspection")
     if (lock.get("application_candidate_sha") != APPLICATION
