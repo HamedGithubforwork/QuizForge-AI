@@ -45,39 +45,83 @@ REMOTE_APPLY = r"""set -euo pipefail
 archive="$1"
 expected="$2"
 compose=/opt/quizforge/current/compose.json
+live=/opt/quizforge/frontend
 stage="/opt/quizforge/.frontend-hotfix-$expected"
 backup="/opt/quizforge/.frontend-rollback-$expected"
-swapped=0
+swap_started=0
+
+absent() {
+  [ ! -e "$1" ] && [ ! -L "$1" ]
+}
+
+same_directory() {
+  [ -d "$1" ] && [ ! -L "$1" ] && [ "$(stat -c '%d:%i' -- "$1")" = "$2" ]
+}
+
+move_directory() {
+  # Never nest or overwrite a directory if another process claimed the target.
+  same_directory "$1" "$3" && absent "$2" &&
+    mv -nT -- "$1" "$2" && absent "$1" && same_directory "$2" "$3"
+}
 
 case "$expected" in *[!0-9a-f]*|'') exit 31;; esac
 test "$(printf %s "$expected" | wc -c)" -eq 64
 test -s "$archive"
+test -f "$archive"
+test ! -L "$archive"
+archive_id="$(stat -c '%d:%i' -- "$archive")"
 test -s "$compose"
 test -f /etc/quizforge/launch-approved
 test -f /etc/quizforge/database-initialized
 systemctl is-active --quiet quizforge.service
 systemctl is-enabled --quiet quizforge.service
-test -d /opt/quizforge/frontend
-test ! -e "$stage"
-test ! -e "$backup"
+test -d "$live"
+test ! -L "$live"
+test -s "$live/index.html"
+original_id="$(stat -c '%d:%i' -- "$live")"
+absent "$backup"
+mkdir -m 0755 -- "$stage"
+stage_id="$(stat -c '%d:%i' -- "$stage")"
+
+restart_web() {
+  docker compose -f "$compose" up -d --force-recreate --no-deps web >/dev/null || return 1
+  for _ in $(seq 1 30); do
+    state="$(docker inspect --format '{{.State.Status}}' quizforge-production-web-1 2>/dev/null || true)"
+    [ "$state" = running ] && break
+    sleep 1
+  done
+  test "$(docker inspect --format '{{.State.Status}}' quizforge-production-web-1)" = running
+}
+
+restore_frontend() {
+  # Failure of the first move may have left the original in place.
+  same_directory "$live" "$original_id" && return 0
+  same_directory "$backup" "$original_id" || return 1
+  if ! absent "$live"; then
+    move_directory "$live" "$stage" "$stage_id" || return 1
+  fi
+  move_directory "$backup" "$live" "$original_id" &&
+    test -s "$live/index.html" && restart_web
+}
 
 cleanup() {
   status=$?
-  if [ "$status" -ne 0 ] && [ "$swapped" -eq 1 ] && [ -d "$backup" ]; then
-    rm -rf /opt/quizforge/frontend
-    mv "$backup" /opt/quizforge/frontend
-    docker compose -f "$compose" up -d --force-recreate --no-deps web >/dev/null 2>&1 || true
+  if [ "$status" -ne 0 ] && [ "$swap_started" -eq 1 ]; then
+    restore_frontend || status=71
   fi
-  rm -rf "$stage"
-  if [ "$status" -eq 0 ]; then
-    rm -rf "$backup"
+  if same_directory "$stage" "$stage_id"; then
+    rm -rf -- "$stage" || { [ "$status" -ne 0 ] || status=1; }
   fi
-  rm -f "$archive"
+  if [ "$status" -eq 0 ] && same_directory "$backup" "$original_id"; then
+    rm -rf -- "$backup"
+  fi
+  if [ "$(stat -c '%d:%i' -- "$archive")" = "$archive_id" ]; then
+    rm -f -- "$archive" || { [ "$status" -ne 0 ] || status=1; }
+  fi
   exit "$status"
 }
 trap cleanup EXIT
 
-install -d -m 0755 -o root -g root "$stage"
 python3 - "$archive" "$stage" "$expected" <<'PY'
 import hashlib
 from pathlib import Path, PurePosixPath
@@ -130,18 +174,10 @@ chown -R root:root "$stage"
 find "$stage" -type d -exec chmod 0755 {} +
 find "$stage" -type f -exec chmod 0644 {} +
 
-mv /opt/quizforge/frontend "$backup"
-mv "$stage" /opt/quizforge/frontend
-swapped=1
-
-docker compose -f "$compose" up -d --force-recreate --no-deps web >/dev/null
-
-for _ in $(seq 1 30); do
-  state="$(docker inspect --format '{{.State.Status}}' quizforge-production-web-1 2>/dev/null || true)"
-  [ "$state" = running ] && break
-  sleep 1
-done
-test "$(docker inspect --format '{{.State.Status}}' quizforge-production-web-1)" = running
+swap_started=1
+move_directory "$live" "$backup" "$original_id"
+move_directory "$stage" "$live" "$stage_id"
+restart_web
 
 https_ready=0
 for _ in $(seq 1 30); do
@@ -321,7 +357,9 @@ def main() -> int:
         report["error_code"] = "AWS_FRONTEND_HOTFIX_FAILED"
         report["aws_error_code"] = safe_code(error.response.get("Error", {}).get("Code"))
     except subprocess.CalledProcessError as error:
-        report["error_code"] = "REMOTE_FRONTEND_HOTFIX_FAILED"
+        report["error_code"] = (
+            "REMOTE_FRONTEND_ROLLBACK_FAILED" if error.returncode == 71 else "REMOTE_FRONTEND_HOTFIX_FAILED"
+        )
         report["remote_return_code"] = error.returncode
     except subprocess.TimeoutExpired:
         report["error_code"] = "FRONTEND_HOTFIX_TIMEOUT"
