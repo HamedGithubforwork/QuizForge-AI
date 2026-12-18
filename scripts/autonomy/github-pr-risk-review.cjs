@@ -26,7 +26,7 @@ const TRUSTED_RUNTIME_WORKFLOW_ID = 330113334
 // Any workflow addition, removal, or edit requires a separately reviewed
 // inventory update, so stale or candidate-authored workflow state fails closed.
 const TRUSTED_WORKFLOW_BLOBS = Object.freeze({
-  '.github/workflows/ai-live-canary.yml':'c0842f3cd1548461c6220cd832f55d4980d49310',
+  '.github/workflows/ai-live-canary.yml':'0dd247fd5d0a8c21d43924aab594c140115f5403',
   '.github/workflows/aws-backup-activation-cloud.yml':'9820adfaae60f99e223ce2bae61e877e35ce0246',
   '.github/workflows/aws-backup-activation.yml':'19d11276cd8a0536bcea4ec2757078f05b067502',
   '.github/workflows/aws-budget-alerts.yml':'6d247bee921551781c2bf97cee0116016285d379',
@@ -38,7 +38,7 @@ const TRUSTED_WORKFLOW_BLOBS = Object.freeze({
   '.github/workflows/ci.yml':'f4763b759e877855272f6ade68db8f6b1d53e24e',
   '.github/workflows/cognito-sms-activation.yml':'6fb9744da4096ffa60052c356198d433c25eaaec',
   '.github/workflows/desktop-auth-readiness.yml':'36f487901e7c0fe2d6d7da6839c157eae0839746',
-  '.github/workflows/desktop-native-client-registration.yml':'04f0c946007c48ce4b384dd15d9b16f62f3ba38b',
+  '.github/workflows/desktop-native-client-registration.yml':'6f6527d6763b311474af718d1a178d52a4537050',
   '.github/workflows/lightsail-app-stage.yml':'70052542a454e88aaed5fc963a4157b9f7816cdd',
   '.github/workflows/lightsail-backup-timer-activation.yml':'c747786f5aee37cdc3b7fc4504b034809c0daf95',
   '.github/workflows/lightsail-backup.yml':'c77ad9492d4c7dbb692b6eb526ce3804347cfe84',
@@ -57,7 +57,7 @@ const TRUSTED_WORKFLOW_BLOBS = Object.freeze({
   '.github/workflows/local-ai-prompt-v4.yml':'b8ecaadd4ade39a70434684e01ccdc1f1a0fbc0f',
   '.github/workflows/local-ai-targeted-practice-diagnostic.yml':'83b4fd2ca02a094350f5cb6dc73fdd712b58dd5d',
   '.github/workflows/mutation-testing.yml':'2e8b35b9ccfff60a2081cd53c46c3c05dea223c5',
-  '.github/workflows/production-google-activation.yml':'4e76db20c5a0b5aeee7e2bf43930bc668bfa106e',
+  '.github/workflows/production-google-activation.yml':'852414bf27082e2a6c62708842e6437aaa089793',
   '.github/workflows/production-google-incident.yml':'d634ecd25b070241b61305aca300557aae9375a6',
   '.github/workflows/production-google-oauth-readiness.yml':'37cf7738a0264d748ce6c29800993822fb5c63a9',
   '.github/workflows/production-google-terraform-plan.yml':'e7b1f982e9dd6d59be2d700f2907bb45bbeebfe3',
